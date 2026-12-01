@@ -2364,7 +2364,7 @@ function ESP:GetLabelMetrics(projectedHeight)
     -- another world-distance calculation or a separate update timer.
     local scale = projectedHeight >= 96 and 1 or clamp((math.max(1, projectedHeight) / 96) ^ 0.25, 0.55, 1)
     local misc = self.Settings.Misc
-    local main = math.max(math.min(7, misc.MainSize), floor(misc.MainSize * scale + 0.5))
+    local main = misc.MainSize
     local small = math.max(math.min(7, misc.SmallSize), floor(misc.SmallSize * scale + 0.5))
     return scale, main, small, (misc.LabelGap or 1) * scale
 end
@@ -2578,7 +2578,7 @@ function utility.funcs.update(player, record, delta, frame)
             draws.Name,
             true,
             text,
-            position + Vector2.new(size.X / 2, -mainSize - labelPadding - topSpace),
+            position + Vector2.new(size.X / 2, -mainSize - 4 - topSpace),
             nameColor,
             mainSize
         )
@@ -2719,7 +2719,7 @@ function utility.funcs.update(player, record, delta, frame)
     local crewOn = settings.Crew.Enabled and not hideSecondary and type(crew) == 'string' and crew ~= ''
     local crewY = -labelPadding - topSpace - smallSize
     if settings.Name.Enabled or flagged then
-        crewY -= mainSize + 3 * labelScale
+        crewY -= mainSize + 3
     end
     if crewOn then
         label(
