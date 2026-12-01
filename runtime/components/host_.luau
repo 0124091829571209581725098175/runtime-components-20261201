@@ -1,4 +1,4 @@
-local component = { PhowgRevision = 2 }
+local component = { PhowgRevision = 3 }
 function component.new(context)
 	local data = context.data
 	local phowg = context.phowg
@@ -686,12 +686,13 @@ function component.new(context)
 		toolMetadata[tool] = nil
 		for _, connection in pairs(record.Connections) do connection:Disconnect() end
 		for connection in pairs(record.Listeners) do connection:Disconnect() end
+		for connection in pairs(record.ChildListeners) do connection:Disconnect() end
 	end
 	function host_:classify_tool(Tool)
 		if not Tool then return nil end
 		local record = toolMetadata[Tool]
 		if not record then
-			record = { Dirty = true, Connections = {}, Listeners = {}, Character = local_player.Character }
+			record = { Dirty = true, Connections = {}, Listeners = {}, ChildListeners = {}, Character = local_player.Character }
 			toolMetadata[Tool] = record
 			local function dirty()
 				record.Dirty = true
@@ -708,8 +709,19 @@ function component.new(context)
 					end
 				end)
 			end
-			record.Connections.Added = connect_shared(Tool.DescendantAdded, dirty, Tool,
-				"tool metadata/added", -110, "event/DescendantAdded", Tool)
+			local function publishChild(child, kind)
+				dirty()
+				for connection, callbacks in pairs(table.clone(record.ChildListeners)) do
+					local callback = callbacks[kind]
+					if connection.Connected and callback then
+						local ok, problem = pcall(callback, child)
+						if not ok then warn('[phowg] tool child: ' .. tostring(problem)) end
+					end
+				end
+			end
+			record.PublishChild = publishChild
+			record.Connections.Added = connect_shared(Tool.DescendantAdded, dirty,
+				Tool, "tool metadata/added", -110, "event/DescendantAdded", Tool)
 			record.Connections.Removed = connect_shared(Tool.DescendantRemoving, function()
 				dirty()
 				-- DescendantRemoving can run before Roblox detaches the child.
@@ -764,6 +776,60 @@ function component.new(context)
 		end
 		record.Listeners[connection] = callback
 		return connection
+	end
+
+	function host_:watch_tool_children(tool, added, removed)
+		host_:classify_tool(tool)
+		local record = toolMetadata[tool]
+		if not record.Connections.ChildAdded then
+			record.Connections.ChildAdded = connect_shared(tool.ChildAdded, function(child)
+				record.PublishChild(child, 'Added')
+			end, tool, 'tool metadata/child added', -110, 'event/ChildAdded', tool)
+			record.Connections.ChildRemoved = connect_shared(tool.ChildRemoved, function(child)
+				record.PublishChild(child, 'Removed')
+			end, tool, 'tool metadata/child removed', -110, 'event/ChildRemoved', tool)
+		end
+		local connection = { Connected = true }
+		function connection:Disconnect()
+			self.Connected = false
+			record.ChildListeners[self] = nil
+		end
+		record.ChildListeners[connection] = { Added = added, Removed = removed }
+		return connection
+	end
+
+	local characterParts = setmetatable({}, { __mode = 'k' })
+	local function releaseCharacterParts(character)
+		local record = characterParts[character]
+		if not record then return end
+		characterParts[character] = nil
+		for _, connection in pairs(record.Connections) do connection:Disconnect() end
+		table.clear(record.Parts)
+	end
+	function host_:character_parts(character)
+		local record = characterParts[character]
+		if record then return record.Parts end
+		record = { Parts = {}, Connections = {} }
+		characterParts[character] = record
+		local function added(part) if part:IsA('BasePart') then record.Parts[part] = true end end
+		record.Connections.Added = connect_shared(character.DescendantAdded, added, character,
+			'character parts/added', -150, 'event/DescendantAdded', character)
+		record.Connections.Removed = connect_shared(character.DescendantRemoving, function(part)
+			record.Parts[part] = nil
+		end, character, 'character parts/removed', -150, 'event/DescendantRemoving', character)
+		record.Connections.Destroyed = connect_shared(character.Destroying, function()
+			releaseCharacterParts(character)
+		end, character, 'character parts/destroyed', -150, 'event/Destroying', character)
+		for _, part in ipairs(character:GetDescendants()) do added(part) end
+		if not data.CharacterPartsCleanup then
+			data.CharacterPartsCleanup = true
+			host_:register_cleanup('character part membership', function(scope, reason)
+				if reason == 'unload' then
+					for owner in pairs(characterParts) do releaseCharacterParts(owner) end
+				elseif scope then releaseCharacterParts(scope) end
+			end)
+		end
+		return record.Parts
 	end
 
 	function host_:get_tool_cache()
@@ -1206,14 +1272,6 @@ function component.new(context)
 		local state = data.LoadoutCatalogCache
 		local observe = toggles.loadout_manager and toggles.loadout_manager.Value == true
 		local selected = phowg:ammo_supply_selection(options.loadout_weapons and options.loadout_weapons.Value)
-		local selectedKeys = {}
-		for name, wanted in pairs(selected) do
-			if wanted then
-				selectedKeys[#selectedKeys + 1] = host_.normalize_weapon_name(name)
-			end
-		end
-		table.sort(selectedKeys)
-		local selectionKey = table.concat(selectedKeys, "|")
 		if not state or state.Shop ~= shop or state.Observe ~= observe then
 			phowg:close_lookup_cache(state)
 			state = { Shop = shop, Observe = observe, Dirty = true, Connections = {}, Names = {}, NextFullAt = 0 }
@@ -1252,10 +1310,29 @@ function component.new(context)
 				}
 			end
 		end
-		if state.SelectionKey ~= selectionKey then
-			state.SelectionKey = selectionKey
+		local selectionChanged = state.Selection == nil
+		if not selectionChanged then
+			for name, wanted in pairs(selected) do
+				if (wanted == true) ~= (state.Selection[name] == true) then selectionChanged = true; break end
+			end
+			if not selectionChanged then
+				for name in pairs(state.Selection) do
+					if selected[name] ~= true then selectionChanged = true; break end
+				end
+			end
+		end
+		if selectionChanged then
+			state.Selection, state.SelectedKeys = {}, {}
+			for name, wanted in pairs(selected) do
+				if wanted then
+					state.Selection[name] = true
+					state.SelectedKeys[#state.SelectedKeys + 1] = host_.normalize_weapon_name(name)
+				end
+			end
+			table.sort(state.SelectedKeys)
 			state.Dirty = true
 		end
+		local selectedKeys = state.SelectedKeys
 		if not force and observe and not state.Dirty and tick() < state.NextFullAt then
 			return state.Weapons, state.Values
 		end

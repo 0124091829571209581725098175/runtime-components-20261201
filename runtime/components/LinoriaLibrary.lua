@@ -52,7 +52,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 114
+Library.PhowgRevision = 115
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.UIFontSize = 12
@@ -2143,6 +2143,8 @@ function Library:Unload()
         end
     end
     self.ConfigCallbackJobs = nil
+    self.ThumbQueue, self.ThumbPending = {}, {}
+    self.ThumbHead, self.ThumbTail = 1, 0
     if self.PlayerBrowserTimer then
         run(task.cancel, self.PlayerBrowserTimer)
         self.PlayerBrowserTimer = nil
@@ -2598,6 +2600,15 @@ function Library:RegisterAnimatedGradient(Gradient, Surface, Border)
     if self.GradientConnection then
         return Gradient
     end
+    local visibility = {}
+    local function visible(object)
+        if not object or object == ScreenGui then return true end
+        local cached = visibility[object]
+        if cached ~= nil then return cached end
+        local result = (not object:IsA('GuiObject') or object.Visible) and visible(object.Parent)
+        visibility[object] = result
+        return result
+    end
     local elapsed, sampleTime, sampleFrames = 0, 0, 0
     self.GradientConnection = RenderStepped:Connect(function(delta)
         if Library.Unloaded then
@@ -2621,21 +2632,14 @@ function Library:RegisterAnimatedGradient(Gradient, Surface, Border)
             return
         end
         elapsed = 0
+        table.clear(visibility)
         local phase = os.clock() * (Library.GradientSpeed or 0.35)
         for gradient, entry in pairs(Library.AnimatedGradients) do
             local surface = entry.Surface
             if not gradient.Parent or not surface.Parent then
                 Library.AnimatedGradients[gradient] = nil
             else
-                local visible, ancestor = true, surface
-                while ancestor and ancestor ~= ScreenGui do
-                    if ancestor:IsA('GuiObject') and not ancestor.Visible then
-                        visible = false
-                        break
-                    end
-                    ancestor = ancestor.Parent
-                end
-                if visible then
+                if visible(surface) then
                     local animate = not Library.ReducedMotion and Library.GradientAnimation ~= false
                     if entry.Border then
                         local rotation = animate and (phase * 45) % 360 or 0
@@ -8135,40 +8139,48 @@ Library:RefreshNotifications()
 
 Library.ThumbnailCache = Library.ThumbnailCache or {}
 Library.ThumbActive = 0
-Library.ThumbQueue = {}
+Library.ThumbQueue, Library.ThumbPending = {}, {}
+Library.ThumbHead, Library.ThumbTail = 1, 0
 function Library:PumpThumbs()
-    while Library.ThumbActive < 6 and #Library.ThumbQueue > 0 do
-        local job = table.remove(Library.ThumbQueue, 1)
-        Library.ThumbActive = Library.ThumbActive + 1
+    if self.Unloaded or self.ThumbPumping then return end
+    self.ThumbPumping = true
+    while self.ThumbActive < 6 and self.ThumbHead <= self.ThumbTail do
+        local job = self.ThumbQueue[self.ThumbHead]
+        self.ThumbQueue[self.ThumbHead] = nil
+        self.ThumbHead += 1
+        self.ThumbActive += 1
         task.spawn(function()
             local ok, th = pcall(function()
-                return Players:GetUserThumbnailAsync(job[1], Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+                return Players:GetUserThumbnailAsync(job.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
             end)
-            if ok and th and th ~= '' then
-                Library.ThumbnailCache[job[1]] = th
-                if job[2].Parent then
-                    job[2].Image = th
-                end
+            if self.ThumbPending[job.UserId] == job then self.ThumbPending[job.UserId] = nil end
+            if not self.Unloaded and ok and type(th) == 'string' and th ~= '' then
+                self.ThumbnailCache[job.UserId] = th
+                for avatar in pairs(job.Avatars) do if avatar.Parent then avatar.Image = th end end
             end
-            Library.ThumbActive = Library.ThumbActive - 1
-            Library:PumpThumbs()
+            self.ThumbActive -= 1
+            self:PumpThumbs()
         end)
     end
+    if self.ThumbHead > self.ThumbTail then
+        self.ThumbHead, self.ThumbTail = 1, 0
+    end
+    self.ThumbPumping = false
 end
 function Library:FetchThumbnail(userId, avatar)
-    if Library.ThumbnailCache[userId] then
-        if avatar.Parent then
-            avatar.Image = Library.ThumbnailCache[userId]
-        end
+    if self.Unloaded then return end
+    local cached = self.ThumbnailCache[userId]
+    if cached then
+        if avatar.Parent then avatar.Image = cached end
         return
     end
-    for _, q in next, Library.ThumbQueue do
-        if q[1] == userId then
-            return
-        end
-    end
-    table.insert(Library.ThumbQueue, { userId, avatar })
-    Library:PumpThumbs()
+    local job = self.ThumbPending[userId]
+    if job then job.Avatars[avatar] = true; return end
+    job = { UserId = userId, Avatars = { [avatar] = true } }
+    self.ThumbPending[userId] = job
+    self.ThumbTail += 1
+    self.ThumbQueue[self.ThumbTail] = job
+    self:PumpThumbs()
 end
 function Library:SchedulePlayerRefresh()
     if Library.PlayerRefreshDue then
@@ -9036,7 +9048,8 @@ function Library:CreateInspectorInventory(state, target, inventory, controls, bo
         table.clear(connections)
     end
     local function listen(connections, signal, callback)
-        local connection = signal:Connect(callback)
+        local shared = getgenv and getgenv().PhowgSharedConnect
+        local connection = shared and shared(signal, callback, target, 'inspector inventory') or signal:Connect(callback)
         connections[#connections + 1] = connection
         return connection
     end
