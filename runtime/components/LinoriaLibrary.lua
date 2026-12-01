@@ -52,7 +52,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 115
+Library.PhowgRevision = 116
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.UIFontSize = 12
