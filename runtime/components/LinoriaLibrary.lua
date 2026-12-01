@@ -2143,6 +2143,10 @@ function Library:Unload()
         end
     end
     self.ConfigCallbackJobs = nil
+    if self.PlayerBrowserTimer then
+        run(task.cancel, self.PlayerBrowserTimer)
+        self.PlayerBrowserTimer = nil
+    end
     if self.PlayerListTimer then
         run(task.cancel, self.PlayerListTimer)
         self.PlayerListTimer = nil
@@ -7326,9 +7330,8 @@ function Library:LoadNerdFont()
         local runtime = getgenv().PhowgRuntimeAssets or {}
         local path = runtime['assets/fonts/JetBrainsMonoNLNerdFontMono-Regular.ttf'] or 'PhowgHosted/DaHood/cache/fonts/JetBrainsMonoNLNerdFontMono-Regular.ttf'
         if not isfile(path) then
-            local bytes = game:HttpGet(
-                'https://raw.githubusercontent.com/0124091829571209581725098175/qowpgh023opiqwgpdfj/main/runtime/assets/fonts/JetBrainsMonoNLNerdFontMono-Regular.ttf'
-            )
+            local reader = getgenv().PhowgRuntimeReadAsset
+            local bytes = reader and reader('assets/fonts/JetBrainsMonoNLNerdFontMono-Regular.ttf')
             assert(type(bytes) == 'string' and #bytes > 100000, 'font unavailable')
             writefile(path, bytes)
         end
@@ -10238,23 +10241,6 @@ function Library:BuildCustomPanels(Window, TabContainer)
             end
             self:ShowPlayerContextMenu(player, position)
         end
-        function self:UpdatePlayerEquipment(player, name)
-            local row = playerRows[player]
-            local esp = self.PhongData and self.PhongData.ESPInstance or getgenv and getgenv().ESP
-            if not row or row.EquipmentReady and row.EquipmentName == name and row.EquipmentESP == esp then return end
-            local asset = name and esp and esp.GetWeaponIconAsset and esp:GetWeaponIconAsset(name)
-            row.EquipmentName, row.EquipmentESP, row.EquipmentReady = name, esp, not name or asset ~= nil
-            row.WeaponImage.Image, row.WeaponImage.Visible = asset or '', asset ~= nil
-        end
-        local function refreshEquipment(player)
-            if self.GetCachedPlayerEquipment then
-                local _, name = self:GetCachedPlayerEquipment(player)
-                self:UpdatePlayerEquipment(player, name)
-            else
-                local tool = player.Character and player.Character:FindFirstChildOfClass('Tool')
-                self:UpdatePlayerEquipment(player, tool and tool.Name)
-            end
-        end
         local function updateRisk(row, player)
             local high, suspicious, server, all = self:GetPlayerRisk(player)
             if row.RiskHigh == high and row.RiskSuspicious == suspicious and row.ServerAccuracy == server
@@ -10314,7 +10300,6 @@ function Library:BuildCustomPanels(Window, TabContainer)
                         updateRisk(existing, player)
                         playerRows[player] = existing
                         refresh_player_details(player, existing, members)
-                        refreshEquipment(player)
                     else
                         local row = self:Create('Frame', {
                             Name = 'Player_' .. player.UserId,
@@ -10339,7 +10324,7 @@ function Library:BuildCustomPanels(Window, TabContainer)
                         if self.StreamerMode == 'Off' then
                             display = player.DisplayName .. ' @' .. player.Name
                         end
-                        local nameLabel = text(row, 'Name', display, UDim2.fromOffset(49, 3), UDim2.new(1, -174, 0, 20))
+                        local nameLabel = text(row, 'Name', display, UDim2.fromOffset(49, 3), UDim2.new(1, -125, 0, 20))
                         local marker = self:Create('Frame', {
                             Parent = row,
                             BackgroundColor3 = self.AccentColor,
@@ -10350,16 +10335,6 @@ function Library:BuildCustomPanels(Window, TabContainer)
                             ZIndex = 8,
                         })
                         self:AddToRegistry(marker, { BackgroundColor3 = 'AccentColor' })
-                        local weaponImage = self:Create('ImageLabel', {
-                            Parent = row,
-                            BackgroundTransparency = 1,
-                            Position = UDim2.new(1, -116, 0, 4),
-                            Size = UDim2.fromOffset(42, 17),
-                            ScaleType = Enum.ScaleType.Fit,
-                            ImageColor3 = self.FontColor,
-                            ZIndex = 8,
-                        })
-                        self:AddToRegistry(weaponImage, { ImageColor3 = 'FontColor' })
                         local country = tostring(player:GetAttribute('Country') or ''):upper()
                         local countryLabel =
                             text(row, 'Country', country, UDim2.new(1, -66, 0, 4), UDim2.fromOffset(54, 16))
@@ -10370,10 +10345,8 @@ function Library:BuildCustomPanels(Window, TabContainer)
                             Marker = marker,
                             NameLabel = nameLabel,
                             Country = countryLabel,
-                            WeaponImage = weaponImage,
                             Accuracy = text(row, 'Accuracy', '', UDim2.new(1, -230, 0, 25), UDim2.fromOffset(218, 16)),
                         }
-                        refreshEquipment(player)
                         playerRows[player].Accuracy.TextXAlignment = Enum.TextXAlignment.Right
                         playerRows[player].Accuracy.TextSize = 11
                         updateRisk(playerRows[player], player)
@@ -10462,33 +10435,17 @@ function Library:BuildCustomPanels(Window, TabContainer)
                 end
             end)
         end
-        local elapsed = 0
-        self:GiveSignal(RunService.Heartbeat:Connect(function(delta)
-            if not playersPanel.Visible or not self.MainVisible or self.Unloaded then
-                return
-            end
-            elapsed = elapsed + delta
-            if elapsed < 0.5 then
-                return
-            end
-            elapsed = 0
-            local query = search.Text:lower():match('^%s*(.-)%s*$')
-            for _, player in ipairs(Players:GetPlayers()) do
-                local allowed = allowedPlayer(player)
-                local matches = query == ''
-                    or player.Name:lower():find(query, 1, true)
-                    or player.DisplayName:lower():find(query, 1, true)
-                local row = playerRows[player]
-                if (allowed and matches and true or false) ~= (row ~= nil) then
-                    queuePlayers()
+        local function schedulePlayerRefresh()
+            self.PlayerBrowserTimer = task.delay(60, function()
+                self.PlayerBrowserTimer = nil
+                if self.Unloaded then return end
+                if playersPanel.Visible and self.MainVisible then
+                    self:QueueUIWork(playersPanel, refreshPlayers)
                 end
-                if row then
-                    updateRisk(row, player)
-                    row.Country.Text = tostring(player:GetAttribute('Country') or ''):upper()
-                    if not row.EquipmentReady or not self.GetCachedPlayerEquipment then refreshEquipment(player) end
-                end
-            end
-        end))
+                schedulePlayerRefresh()
+            end)
+        end
+        schedulePlayerRefresh()
         search:GetPropertyChangedSignal('Text'):Connect(queuePlayers)
         self.PlayerRefreshFns = self.PlayerRefreshFns or {}
         table.insert(self.PlayerRefreshFns, queuePlayers)

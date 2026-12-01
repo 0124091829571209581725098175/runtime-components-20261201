@@ -677,47 +677,102 @@ function component.new(context)
 		end
 	end
 
+	-- One structural cache per tool. Ammo values and handle size remain live;
+	-- client classification and descendant scans change only on tool events.
+	local toolMetadata = setmetatable({}, { __mode = "k" })
+	local function releaseToolMetadata(tool)
+		local record = toolMetadata[tool]
+		if not record then return end
+		toolMetadata[tool] = nil
+		for _, connection in pairs(record.Connections) do connection:Disconnect() end
+		for connection in pairs(record.Listeners) do connection:Disconnect() end
+	end
 	function host_:classify_tool(Tool)
-		if not Tool then
-			return nil
-		end
-		local Handle = Tool:FindFirstChild("Handle")
-		if not Handle then
-			return nil
-		end
-		local Offset = Vector3.new(0, 0, -Handle.Size.Z / 2)
-		local AmmoObj = Tool:FindFirstChild("Ammo")
-		local Ammo = AmmoObj and AmmoObj.Value or 0
-		local MaxAmmo = Tool:FindFirstChild("MaxAmmo") and Tool.MaxAmmo.Value or 0
-		local Gun = Tool:FindFirstChild("GunClient") ~= nil
-		local Shotgun = Tool:FindFirstChild("GunClientShotgun") ~= nil
-		local Automatic = Tool:FindFirstChild("GunClientAutomatic") ~= nil
-		if not Automatic then
-			for _, d in ipairs(Tool:GetDescendants()) do
-				if string.find(string.lower(d.Name), "automatic", 1, true) then
-					Automatic = true
-					break
-				end
+		if not Tool then return nil end
+		local record = toolMetadata[Tool]
+		if not record then
+			record = { Dirty = true, Connections = {}, Listeners = {}, Character = local_player.Character }
+			toolMetadata[Tool] = record
+			local function dirty()
+				record.Dirty = true
+				if record.Pending or next(record.Listeners) == nil then return end
+				record.Pending = true
+				task.defer(function()
+					record.Pending = false
+					if toolMetadata[Tool] ~= record then return end
+					for connection, callback in pairs(table.clone(record.Listeners)) do
+						if connection.Connected then
+							local ok, problem = pcall(callback)
+							if not ok then warn('[phowg] tool metadata: ' .. tostring(problem)) end
+						end
+					end
+				end)
+			end
+			record.Connections.Added = connect_shared(Tool.DescendantAdded, dirty, Tool,
+				"tool metadata/added", -110, "event/DescendantAdded", Tool)
+			record.Connections.Removed = connect_shared(Tool.DescendantRemoving, function()
+				dirty()
+				-- DescendantRemoving can run before Roblox detaches the child.
+				task.defer(dirty)
+			end, Tool, "tool metadata/removed", -110, "event/DescendantRemoving", Tool)
+			record.Connections.Parent = connect_shared(Tool.AncestryChanged, function()
+				task.defer(function()
+					local backpack, character = local_player:FindFirstChild("Backpack"), local_player.Character
+					if not (character and Tool:IsDescendantOf(character)) and not (backpack and Tool:IsDescendantOf(backpack)) then
+						releaseToolMetadata(Tool)
+					end
+				end)
+			end, Tool, "tool metadata/released", 0, "event/AncestryChanged", Tool)
+			if not data.ToolMetadataCleanup then
+				data.ToolMetadataCleanup = true
+				host_:register_cleanup("tool metadata", function(scope, reason)
+					for tool, cached in pairs(toolMetadata) do
+						if reason == "unload" or scope == tool or cached.Character == scope then releaseToolMetadata(tool) end
+					end
+				end)
 			end
 		end
-		local Client = not (Gun or Shotgun or Automatic)
+		if record.Dirty then
+			record.Dirty = false
+			record.Handle, record.Ammo, record.MaxAmmo = Tool:FindFirstChild("Handle"), Tool:FindFirstChild("Ammo"), Tool:FindFirstChild("MaxAmmo")
+			record.Gun = Tool:FindFirstChild("GunClient") ~= nil
+			record.Shotgun = Tool:FindFirstChild("GunClientShotgun") ~= nil
+			record.Automatic = false
+			for _, child in ipairs(Tool:GetDescendants()) do
+				if string.find(string.lower(child.Name), "automatic", 1, true) then record.Automatic = true; break end
+			end
+		end
+		local handle, ammo, maximum = record.Handle, record.Ammo, record.MaxAmmo
+		if not handle or handle.Parent ~= Tool then return nil end
 		return {
-			instance = Tool,
-			handle = Handle,
-			offset = Offset,
-			ammo = Ammo,
-			max_ammo = MaxAmmo,
-			has_ammo = AmmoObj ~= nil,
-			gun = Gun,
-			shotgun = Shotgun,
-			automatic = Automatic,
-			client = Client,
+			instance = Tool, handle = handle, offset = Vector3.new(0, 0, -handle.Size.Z / 2),
+			ammo = ammo and ammo.Parent == Tool and ammo.Value or 0,
+			max_ammo = maximum and maximum.Parent == Tool and maximum.Value or 0,
+			has_ammo = ammo ~= nil and ammo.Parent == Tool,
+			gun = record.Gun, shotgun = record.Shotgun, automatic = record.Automatic,
+			client = not (record.Gun or record.Shotgun or record.Automatic),
 		}
 	end
 
+	function host_:watch_tool_metadata(tool, callback)
+		host_:classify_tool(tool)
+		local record = toolMetadata[tool]
+		local connection = { Connected = true }
+		function connection:Disconnect()
+			self.Connected = false
+			record.Listeners[self] = nil
+		end
+		record.Listeners[connection] = callback
+		return connection
+	end
+
 	function host_:get_tool_cache()
-		local Tool = local_player.Character and local_player.Character:FindFirstChildOfClass("Tool") or nil
-		return intelligence:classify_tool(Tool)
+		local character = local_player.Character
+		local entry = players_data.Presentation and players_data.Presentation[local_player]
+		local tool
+		if entry and entry.Character == character then tool = entry.Tool
+		else tool = character and character:FindFirstChildOfClass("Tool") end
+		return host_:classify_tool(tool)
 	end
 
 	function host_:get_data_cache(player: Player)

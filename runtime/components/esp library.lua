@@ -380,16 +380,28 @@ local function widget(class, parent)
         1, white, 0, false, parent or gui
     return item
 end
+local imageState = getgenv().PhowgESPImageAssets or { Assets = {}, Serial = 0 }
+getgenv().PhowgESPImageAssets = imageState
+local imageAssets = imageState.Assets
+local function imageAsset(data)
+    if type(data) ~= 'string' or data == '' then return nil end
+    if data:match('^rbxasset') or data:match('^https?://') then return data end
+    if imageAssets[data] then return imageAssets[data] end
+    local register = getcustomasset or getsynasset
+    if type(register) ~= 'function' or type(writefile) ~= 'function' or type(makefolder) ~= 'function' then return nil end
+    local ok, asset = pcall(function()
+        pcall(makefolder, 'PhowgHosted')
+        pcall(makefolder, 'PhowgHosted/ESPImages')
+        imageState.Serial += 1
+        local path = 'PhowgHosted/ESPImages/' .. imageState.Serial .. '.png'
+        writefile(path, data)
+        return register(path)
+    end)
+    if ok and type(asset) == 'string' and asset ~= '' then imageAssets[data] = asset; return asset end
+    return nil
+end
 local function materializedDrawing(kind, owner, record)
     local native
-    if (kind == 'Image') and Drawing and Drawing.new then
-        local ok, result = pcall(function()
-            return Drawing.new('Image')
-        end)
-        if ok then
-            native = result
-        end
-    end
     local item = native or widget(kind == 'Text' and 'TextLabel' or kind == 'Image' and 'ImageLabel' or 'Frame', owner)
     local stroke
     if kind == 'Text' then
@@ -546,9 +558,7 @@ local function materializedDrawing(kind, owner, record)
             elseif key == 'ZIndex' then
                 item.ZIndex = math.clamp(value, 1, 10000)
             elseif key == 'Data' then
-                if type(value) == 'string' and value:sub(1, 13) == 'rbxassetid://' then
-                    item.Image = value
-                end
+                item.Image = imageAsset(value) or ''
             end
         end,
     })
@@ -718,15 +728,21 @@ local function bind(record, character)
         record.Mask = character and character:FindFirstChild('In-gameMask')
         syncNormalName(record)
         record.ArmorValue = getArmor(character)
-        local tool = character and character:FindFirstChildOfClass('Tool')
+        local tool, name
+        if ESP.PhowgGetEquipment then
+            tool, name = ESP.PhowgGetEquipment(record.Player)
+        else
+            tool = character and character:FindFirstChildOfClass('Tool')
+            name = tool and tool.Name
+        end
         if record.EquippedTool ~= tool then
             if record.ToolNameConnection then
                 record.ToolNameConnection:Disconnect()
                 record.ToolNameConnection = nil
             end
             record.EquippedTool, record.ToolName, record.IconToolName, record.IconKey, record.IconData =
-                tool, tool and tool.Name or 'none', nil, nil, nil
-            if tool and (ESP.Settings.ToolText.Enabled or ESP.Settings.WeaponIcon.Enabled) then
+                tool, name or 'none', nil, nil, nil
+            if not ESP.PhowgGetEquipment and tool and (ESP.Settings.ToolText.Enabled or ESP.Settings.WeaponIcon.Enabled) then
                 record.ToolNameConnection = connect(tool:GetPropertyChangedSignal('Name'), function()
                     record.ToolName, record.IconToolName, record.IconKey = tool.Name, nil, nil
                 end, record.Player, 'esp tool name', true)
@@ -1952,8 +1968,6 @@ local function label(draw, shown, text, position, color, size)
     end
 end
 
-local IconsURL =
-    'https://raw.githubusercontent.com/0124091829571209581725098175/qowpgh023opiqwgpdfj/main/runtime/assets/icons/esp-icons.json'
 local sharedIcons = getgenv().PhowgESPIcons or { Cache = {} }
 getgenv().PhowgESPIcons = sharedIcons
 local IconTable, IconCache = sharedIcons.Table, sharedIcons.Cache
@@ -1987,7 +2001,10 @@ local function FetchIcons()
             local Ok, Table = pcall(function()
                 local assets = getgenv().PhowgRuntimeAssets or {}
                 local path = assets['assets/icons/esp-icons.json']
-                local raw = path and type(readfile) == 'function' and readfile(path) or game:HttpGet(IconsURL)
+                local reader = getgenv().PhowgRuntimeReadAsset
+                local raw = path and type(readfile) == 'function' and type(isfile) == 'function' and isfile(path) and readfile(path)
+                    or reader and reader('assets/icons/esp-icons.json')
+                assert(type(raw) == 'string', 'runtime icon asset is unavailable')
                 return game:GetService('HttpService'):JSONDecode(raw)
             end)
             if Ok and type(Table) == 'table' then
@@ -2001,6 +2018,8 @@ local function FetchIcons()
     end)
 end
 local function GetIconData(Key)
+    local replacement = ESP.PhowgWeaponIconData and ESP.PhowgWeaponIconData(Key)
+    if replacement then return replacement end
     if not Key then
         return nil
     end
@@ -2632,6 +2651,15 @@ function utility.funcs.update(player, record, delta, frame)
         draws.DeviceText.Visible = false
     end
     local tool = record.EquippedTool
+    if ESP.PhowgGetEquipment and (settings.ToolText.Enabled or settings.WeaponIcon.Enabled) then
+        local current, name = ESP.PhowgGetEquipment(player)
+        name = name or 'none'
+        if current ~= tool or name ~= record.ToolName then
+            record.EquippedTool, record.ToolName = current, name
+            record.IconToolName, record.IconKey, record.IconData = nil, nil, nil
+        end
+        tool = current
+    end
     if settings.ToolText.Enabled and not hideSecondary and (tool or not settings.ToolText.HideNone) then
         label(
             draws.ToolText,
@@ -2650,10 +2678,12 @@ function utility.funcs.update(player, record, delta, frame)
         if not IconTable then
             FetchIcons()
         end
-        if record.IconToolName ~= record.ToolName or record.IconSourceTable ~= IconTable then
+        if record.IconToolName ~= record.ToolName or record.IconSourceTable ~= IconTable
+            or not record.IconData and now >= (record.IconRetryAt or 0) then
             record.IconToolName, record.IconKey, record.IconSourceTable =
                 record.ToolName, IconKey(record.ToolName), IconTable
             record.IconData = GetIconData(record.IconKey)
+            record.IconRetryAt = now + 1
         end
         local image = record.IconData
         if image then
@@ -2899,7 +2929,7 @@ function ESP:Configure(config)
         updateInventory(record, true)
         syncNormalName(record)
         local tool = record.EquippedTool
-        local needsTool = tool and (self.Settings.ToolText.Enabled or self.Settings.WeaponIcon.Enabled)
+        local needsTool = not self.PhowgGetEquipment and tool and (self.Settings.ToolText.Enabled or self.Settings.WeaponIcon.Enabled)
         if needsTool and not record.ToolNameConnection then
             record.ToolName = tool.Name
             record.ToolNameConnection = connect(tool:GetPropertyChangedSignal('Name'), function()
