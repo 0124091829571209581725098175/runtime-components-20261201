@@ -4,7 +4,7 @@ if type(previous) == 'table' and type(previous._Cleanup) == 'function' then
 end
 local ESP: { [string]: any } = {
     Backend = 'Unnamed',
-    StartupRevision = 34,
+    StartupRevision = 35,
     PhowgBarHookRevision = 1,
     SupportsSpatialBarGradient = true,
     NativeBarGradients = true,
@@ -836,9 +836,7 @@ function utility.funcs.render(player, record)
             or name == 'Distance'
             or name == 'ToolText'
             or name == 'CrewText'
-            or name == 'CountryText'
             or name == 'MoneyText'
-            or name == 'DeviceText'
             or name == 'InventoryText'
     end
     for _, kind in ipairs(barKinds) do
@@ -1128,6 +1126,10 @@ local countryNames = {
     ['ZM'] = 'Zambia',
     ['ZW'] = 'Zimbabwe',
 }
+function ESP:GetCountryName(code)
+    code = type(code) == 'string' and code:upper():match('^%s*([A-Z][A-Z])%s*$') or nil
+    return code and countryNames[code] or 'Unknown'
+end
 local countryIPv4Ranges = {
     ['AD'] = { 1426644480, 256 },
     ['AE'] = { 37380864, 256 },
@@ -1485,6 +1487,7 @@ local function bindStats(record, mask, seed)
         record.StatsConnections[#record.StatsConnections + 1] = connection
         return connection
     end
+    local seeding = true
     local function addNode(node)
         if not current() or record.StatNodeBindings[node] then
             return
@@ -1497,6 +1500,7 @@ local function bindStats(record, mask, seed)
             or node.Name == 'Information'
         for key in pairs(needed) do
             local sources = record.StatSources[key]
+            local sourceCount = #sources
             if candidate or node:GetAttribute(key) ~= nil then
                 local source = { Object = node, Attribute = true, Priority = node == player and 10 or 20 }
                 sources[#sources + 1] = source
@@ -1520,9 +1524,9 @@ local function bindStats(record, mask, seed)
                     node
                 )
             end
-            table.sort(sources, function(left, right)
-                return left.Priority < right.Priority
-            end)
+            if #sources ~= sourceCount then
+                table.sort(sources, function(left, right) return left.Priority < right.Priority end)
+            end
         end
         if #bindings.Sources == 0 then
             return
@@ -1533,7 +1537,7 @@ local function bindStats(record, mask, seed)
                 refreshStats(record, key)
             end
         end, 'esp stats attributes', 'event/AttributeChanged', node)
-        refreshStats(record)
+        if not seeding then refreshStats(record) end
     end
     local function removeNode(node)
         local bindings = record.StatNodeBindings[node]
@@ -1561,6 +1565,7 @@ local function bindStats(record, mask, seed)
     for _, node in ipairs(player:GetDescendants()) do
         addNode(node)
     end
+    seeding = false
     watch(player.DescendantAdded, addNode, 'esp stats added', 'event/DescendantAdded', player)
     watch(player.DescendantRemoving, removeNode, 'esp stats removed', 'event/DescendantRemoving', player)
     refreshStats(record)
@@ -1569,7 +1574,7 @@ local function subscribeStats(record)
     local settings = ESP.Settings
     local eligible = record.Player ~= LocalPlayer or settings.Self.Enabled
     local mask = eligible
-            and ((settings.DetectCheaters.Enabled and 'detect' or '') .. (settings.Accuracy.Enabled and 'accuracy' or '') .. (settings.Country.Enabled and 'country' or '') .. (settings.Device.Enabled and 'device' or '') .. (settings.Money.Enabled and 'money' or ''))
+            and ('detectaccuracy' .. (settings.Country.Enabled and 'country' or '') .. (settings.Device.Enabled and 'device' or '') .. (settings.Money.Enabled and 'money' or ''))
         or ''
     if record.StatsMask ~= mask then
         bindStats(record, mask)
@@ -1786,8 +1791,6 @@ local function track(player)
     end
     local record: { [string]: any } = { Player = player, Connections = {}, Parts = {} }
     cache[player] = record
-    bindStats(record, '', true)
-    record.StatsMask = nil
     subscribe(record)
     subscribeStats(record)
     subscribeIdentity(record)
@@ -2356,6 +2359,15 @@ local function frameContext(delta)
             or settings.Bars.Armor.Enabled,
     }
 end
+function ESP:GetLabelMetrics(projectedHeight)
+    -- Screen height reflects distance, camera zoom and field of view without
+    -- another world-distance calculation or a separate update timer.
+    local scale = projectedHeight >= 96 and 1 or clamp((math.max(1, projectedHeight) / 96) ^ 0.25, 0.55, 1)
+    local misc = self.Settings.Misc
+    local main = math.max(math.min(7, misc.MainSize), floor(misc.MainSize * scale + 0.5))
+    local small = math.max(math.min(7, misc.SmallSize), floor(misc.SmallSize * scale + 0.5))
+    return scale, main, small, (misc.LabelGap or 1) * scale
+end
 function utility.funcs.update(player, record, delta, frame)
     record = record or cache[player]
     if not record then
@@ -2491,8 +2503,12 @@ function utility.funcs.update(player, record, delta, frame)
     profileStage(frame, 'ProjectionMs', projectionStarted)
     local effectsStarted = frame.Profile and clock() or nil
     if settings.Inventory.Enabled and not hideSecondary then updateInventory(record) end
+    local labelScale, mainSize, smallSize, labelGap = ESP:GetLabelMetrics(size.Y)
+    record.LabelScale, record.MainFontSize, record.SmallFontSize = labelScale, mainSize, smallSize
+    local labelPadding = math.max(2, floor(4 * labelScale + 0.5))
+    local lineStep = math.max(floor(14 * labelScale + 0.5), smallSize + math.max(1, floor(2 * labelScale + 0.5)))
     local spacing = record.PhowgBarSpacing or emptyBarSpacing
-    local topSpace, bottomSpace, rightSpace = spacing.Top or 0, spacing.Bottom or 0, math.max(4, spacing.Right or 0)
+    local topSpace, bottomSpace, rightSpace = spacing.Top or 0, spacing.Bottom or 0, math.max(labelPadding, spacing.Right or 0)
     record.PhowgAppliedBarSpacing = spacing
     utility.funcs.render(player, record)
     local draws = record.Drawings
@@ -2562,44 +2578,46 @@ function utility.funcs.update(player, record, delta, frame)
             draws.Name,
             true,
             text,
-            position + Vector2.new(size.X / 2, -settings.Misc.MainSize - 4 - topSpace),
+            position + Vector2.new(size.X / 2, -mainSize - labelPadding - topSpace),
             nameColor,
-            settings.Misc.MainSize
+            mainSize
         )
     else
         draws.Name.Visible = false
     end
     if settings.Inventory.Enabled and not hideSecondary and record.InventoryRows > 0 then
-        local font = settings.Misc.MainSize + 1
-        local height = (record.InventoryRows + 1) * (font + 2)
+        local font = math.max(math.min(7, mainSize + 1), floor((settings.Misc.MainSize + 1) * labelScale + 0.5))
+        local height = (record.InventoryRows + 1) * (font + math.max(1, 2 * labelScale))
         local crewHeight = settings.Crew.Enabled
                 and type(ESP.CrewNames[player]) == 'string'
                 and ESP.CrewNames[player] ~= ''
-                and settings.Misc.SmallSize + 3
+                and smallSize + 3 * labelScale
             or 0
         label(
             draws.InventoryText,
             true,
             record.InventoryText,
-            position + Vector2.new(size.X / 2, -height - settings.Misc.MainSize - 10 - topSpace - crewHeight),
+            position + Vector2.new(size.X / 2, -height - mainSize - 10 * labelScale - topSpace - crewHeight),
             settings.Inventory.Color,
             font
         )
     else
         draws.InventoryText.Visible = false
     end
-    local below = size.Y + 4 + bottomSpace
-    local lineHeight = math.max(10, settings.Misc.SmallSize + (settings.Misc.LabelGap or 1))
+    local below = size.Y + labelPadding + bottomSpace
+    local lineHeight = math.max(10 * labelScale, smallSize + labelGap)
+    local sideTop = 0
+    local sideX = size.X + rightSpace
     if settings.Country.Enabled and not hideSecondary then
         label(
             draws.CountryText,
             true,
             (settings.Country.SimulatedIP and record.CountryIPText or record.CountryText) or 'Unknown',
-            position + Vector2.new(size.X / 2, below),
+            position + Vector2.new(sideX, sideTop),
             settings.Country.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
-        below += lineHeight
+        sideTop += lineHeight
     else
         draws.CountryText.Visible = false
     end
@@ -2618,9 +2636,9 @@ function utility.funcs.update(player, record, delta, frame)
             record.DistanceText,
             position + Vector2.new(size.X / 2, below),
             color or settings.Distance.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
-        below = below + math.max(14, settings.Misc.SmallSize + 2)
+        below = below + lineStep
     else
         draws.Distance.Visible = false
     end
@@ -2631,7 +2649,7 @@ function utility.funcs.update(player, record, delta, frame)
             record.MoneyText or 'money: N/A',
             position + Vector2.new(size.X / 2, below),
             settings.Money.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
         below += lineHeight
     else
@@ -2642,11 +2660,11 @@ function utility.funcs.update(player, record, delta, frame)
             draws.DeviceText,
             true,
             record.DeviceText or 'device: Unknown',
-            position + Vector2.new(size.X / 2, below),
+            position + Vector2.new(sideX, sideTop),
             settings.Device.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
-        below += lineHeight
+        sideTop += lineHeight
     else
         draws.DeviceText.Visible = false
     end
@@ -2667,9 +2685,9 @@ function utility.funcs.update(player, record, delta, frame)
             record.ToolName,
             position + Vector2.new(size.X / 2, below),
             color or settings.ToolText.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
-        below = below + math.max(14, settings.Misc.SmallSize + 2)
+        below = below + lineStep
     else
         draws.ToolText.Visible = false
     end
@@ -2689,18 +2707,19 @@ function utility.funcs.update(player, record, delta, frame)
         if image then
             draws.WeaponIcon.Data, draws.WeaponIcon.Position, draws.WeaponIcon.Size, draws.WeaponIcon.Color =
                 image,
-                position + Vector2.new(size.X / 2 - 20, below),
-                Vector2.new(40, 20),
+                position + Vector2.new(sideX, sideTop),
+                Vector2.new(40 * labelScale, 20 * labelScale),
                 color or settings.WeaponIcon.Color
             weaponVisible = true
+            sideTop += 20 * labelScale + math.max(1, 2 * labelScale)
         end
     end
     draws.WeaponIcon.Visible = weaponVisible
     local crew = ESP.CrewNames[player]
     local crewOn = settings.Crew.Enabled and not hideSecondary and type(crew) == 'string' and crew ~= ''
-    local crewY = -4 - topSpace - settings.Misc.SmallSize
+    local crewY = -labelPadding - topSpace - smallSize
     if settings.Name.Enabled or flagged then
-        crewY -= settings.Misc.MainSize + 3
+        crewY -= mainSize + 3 * labelScale
     end
     if crewOn then
         label(
@@ -2709,7 +2728,7 @@ function utility.funcs.update(player, record, delta, frame)
             crew,
             position + Vector2.new(size.X / 2, crewY),
             color or settings.Crew.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
     else
         draws.CrewText.Visible = false
@@ -2724,9 +2743,9 @@ function utility.funcs.update(player, record, delta, frame)
             draws.CrewCount,
             true,
             record.CrewCountText,
-            position + Vector2.new(size.X + 4, crewY),
+            position + Vector2.new(size.X + labelPadding, crewY),
             color or settings.Crew.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
     else
         draws.CrewCount.Visible = false
@@ -2735,7 +2754,7 @@ function utility.funcs.update(player, record, delta, frame)
     local crewIconVisible = crewOn and type(icon) == 'string' and icon ~= ''
     if crewIconVisible then
         draws.CrewIcon.Data, draws.CrewIcon.Position, draws.CrewIcon.Size =
-            icon, position + Vector2.new(-18, crewY), Vector2.new(14, 14)
+            icon, position + Vector2.new(-18 * labelScale, crewY), Vector2.new(14 * labelScale, 14 * labelScale)
     end
     draws.CrewIcon.Visible = crewIconVisible == true
     profileStage(frame, 'LabelsIconsMs', labelsStarted)
@@ -2779,14 +2798,14 @@ function utility.funcs.update(player, record, delta, frame)
             draws.HealthText,
             true,
             record.HealthText,
-            position + (spacing.HealthText or defaultHealthTextOffset),
+            position + (spacing.HealthText or defaultHealthTextOffset * labelScale),
             color or settings.HealthText.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
     else
         draws.HealthText.Visible = false
     end
-    local rightTop, rightLineHeight = 0, math.max(14, lineHeight)
+    local rightTop, rightLineHeight = sideTop, math.max(lineStep, lineHeight)
     if settings.Accuracy.Enabled and not hideSecondary then
         local text = (settings.Accuracy.Mode == 'this session' or settings.Accuracy.Mode == 'this server')
                 and record.AccuracySession
@@ -2797,7 +2816,7 @@ function utility.funcs.update(player, record, delta, frame)
             text or 'A: N/A',
             position + Vector2.new(size.X + rightSpace, rightTop),
             settings.Accuracy.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
         rightTop += rightLineHeight
     else
@@ -2821,7 +2840,7 @@ function utility.funcs.update(player, record, delta, frame)
             record.WantedText,
             position + Vector2.new(size.X + rightSpace, rightTop),
             color or settings.Wanted.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
         rightTop += rightLineHeight
     else
@@ -2834,7 +2853,7 @@ function utility.funcs.update(player, record, delta, frame)
             'protected',
             position + Vector2.new(size.X + rightSpace, rightTop),
             settings.ForceField.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
         rightTop += rightLineHeight
     else
@@ -2847,7 +2866,7 @@ function utility.funcs.update(player, record, delta, frame)
             record.FlagsText,
             position + Vector2.new(size.X + rightSpace, rightTop),
             settings.Flags.Color,
-            settings.Misc.SmallSize
+            smallSize
         )
     else
         draws.FlagsText.Visible = false
