@@ -9869,11 +9869,7 @@ function Library:ShowPlayerContextMenu(target, _position)
         if self.ThumbnailCache[target.UserId] then
             avatar.Image = self.ThumbnailCache[target.UserId]
         end
-        local pd = self.PhongData
-        local code = tostring(target:GetAttribute('Country') or ''):upper()
-        country.Text = tostring(
-            pd and pd.NotificationCountries and pd.NotificationCountries[code] or (code ~= '' and code or 'Unknown')
-        )
+        country.Text = self:GetPlayerCountryName(target)
         device.Text = tostring(target:GetAttribute('Device') or 'Unknown'):upper()
         accuracy.Text = percent('ShotLand', 'ShotTotal')
         accuracyAll.Text = percent('AimLandAllTime', 'AimShotsAllTime')
@@ -10019,11 +10015,36 @@ function Library:ShowPlayerContextMenu(target, _position)
     end
 end
 
+function Library:GetPlayerCountryName(player)
+    local value = player and player:GetAttribute('Country')
+    if type(value) ~= 'string' or value == '' then
+        local folder = player and player:FindFirstChild('DataFolder')
+        local country = folder and folder:FindFirstChild('Country')
+        value = country and country:IsA('ValueBase') and country.Value or nil
+    end
+    if type(value) ~= 'string' or value:match('^%s*$') then return 'Unknown' end
+    local code = value:upper():match('^%s*([A-Z][A-Z])%s*$')
+    if not code then return value:match('^%s*(.-)%s*$') end
+    local data = self.PhongData or self.ScriptData
+    local names = data and data.NotificationCountries
+    if names and names[code] then return names[code] end
+    local esp = data and data.ESPInstance or getgenv and getgenv().ESP
+    return esp and esp.GetCountryName and esp:GetCountryName(code) or 'Unknown'
+end
 function Library:GetPlayerStat(player, name)
     if not player then return nil end
     local folder = player:FindFirstChild('DataFolder')
     local value = folder and folder:FindFirstChild(name)
     local number = tonumber(player:GetAttribute(name)) or value and value:IsA('ValueBase') and tonumber(value.Value)
+    if number == nil then
+        local sources = self.PlayerStatisticSources and self.PlayerStatisticSources[player]
+        for _, source in ipairs(sources and sources[name] or {}) do
+            if source.Name == name and source:IsDescendantOf(player) then
+                number = tonumber(source.Value)
+                if number ~= nil then break end
+            end
+        end
+    end
     return type(number) == 'number' and number == number and math.abs(number) ~= math.huge and number or nil
 end
 function Library:GetPlayerRisk(player)
@@ -10309,7 +10330,7 @@ function Library:BuildCustomPanels(Window, TabContainer)
                         existing.NameLabel.Text = self.StreamerMode == 'Off'
                                 and (player.DisplayName .. ' @' .. player.Name)
                             or self:PlayerDisplayName(player)
-                        existing.Country.Text = tostring(player:GetAttribute('Country') or ''):upper()
+                        existing.Country.Text = self:GetPlayerCountryName(player)
                         updateRisk(existing, player)
                         playerRows[player] = existing
                         refresh_player_details(player, existing, members)
@@ -10337,7 +10358,7 @@ function Library:BuildCustomPanels(Window, TabContainer)
                         if self.StreamerMode == 'Off' then
                             display = player.DisplayName .. ' @' .. player.Name
                         end
-                        local nameLabel = text(row, 'Name', display, UDim2.fromOffset(49, 3), UDim2.new(1, -125, 0, 20))
+                        local nameLabel = text(row, 'Name', display, UDim2.fromOffset(49, 3), UDim2.new(1, -247, 0, 20))
                         local marker = self:Create('Frame', {
                             Parent = row,
                             BackgroundColor3 = self.AccentColor,
@@ -10348,9 +10369,10 @@ function Library:BuildCustomPanels(Window, TabContainer)
                             ZIndex = 8,
                         })
                         self:AddToRegistry(marker, { BackgroundColor3 = 'AccentColor' })
-                        local country = tostring(player:GetAttribute('Country') or ''):upper()
+                        local country = self:GetPlayerCountryName(player)
                         local countryLabel =
-                            text(row, 'Country', country, UDim2.new(1, -66, 0, 4), UDim2.fromOffset(54, 16))
+                            text(row, 'Country', country, UDim2.new(1, -188, 0, 4), UDim2.fromOffset(176, 16))
+                        countryLabel.Text, countryLabel.TextSize = country, 11
                         countryLabel.TextXAlignment, countryLabel.TextTransparency = Enum.TextXAlignment.Right, 0.35
                         row.LayoutOrder = shown
                         playerRows[player] = {
@@ -10459,14 +10481,85 @@ function Library:BuildCustomPanels(Window, TabContainer)
             end)
         end
         schedulePlayerRefresh()
+        local watchedStats, watchedPlayers = {
+            ShotLand = true, ShotTotal = true, AimLandAllTime = true, AimShotsAllTime = true,
+            LockFlagged = true, Country = true,
+        }, {}
+        self.PlayerStatisticSources = self.PlayerStatisticSources or setmetatable({}, { __mode = 'k' })
+        local function refreshStatistics(player)
+            if self.Unloaded then return end
+            local row = playerRows[player]
+            if row then
+                updateRisk(row, player)
+                local country = self:GetPlayerCountryName(player)
+                if row.Country.Text ~= country then row.Country.Text = country end
+            end
+            if filter == 'Risky' or filter == 'Flagged' then queuePlayers() end
+        end
+        local function unwatchStatistics(player)
+            local state = watchedPlayers[player]
+            if not state then return end
+            watchedPlayers[player] = nil
+            self.PlayerStatisticSources[player] = nil
+            for _, connection in pairs(state.Connections) do connection:Disconnect() end
+            for _, connection in pairs(state.Values) do connection:Disconnect() end
+        end
+        local function watchStatistics(player)
+            if watchedPlayers[player] then return end
+            local state = { Connections = {}, Values = {}, Sources = {} }
+            watchedPlayers[player] = state
+            self.PlayerStatisticSources[player] = state.Sources
+            local seeding = true
+            local shared = getgenv and getgenv().PhowgSharedConnect
+            local function listen(signal, callback, channel, owner)
+                return shared and shared(signal, callback, player, 'player list statistics', 0, channel, owner)
+                    or signal:Connect(callback)
+            end
+            local function changed()
+                if watchedPlayers[player] == state then refreshStatistics(player) end
+            end
+            local function add(node)
+                if not watchedStats[node.Name] or not node:IsA('ValueBase') or state.Values[node] then return end
+                local sources = state.Sources[node.Name] or {}
+                state.Sources[node.Name] = sources
+                sources[#sources + 1] = node
+                state.Values[node] = listen(node:GetPropertyChangedSignal('Value'), changed, 'property/Value', node)
+                if not seeding then changed() end
+            end
+            state.Connections.Attributes = listen(player.AttributeChanged, function(key)
+                if watchedStats[key] then changed() end
+            end, 'event/AttributeChanged', player)
+            state.Connections.Added = listen(player.DescendantAdded, add, 'event/DescendantAdded', player)
+            state.Connections.Removed = listen(player.DescendantRemoving, function(node)
+                local connection = state.Values[node]
+                if connection then
+                    connection:Disconnect(); state.Values[node] = nil
+                    for _, sources in pairs(state.Sources) do
+                        local index = table.find(sources, node)
+                        if index then table.remove(sources, index) end
+                    end
+                    task.defer(changed)
+                end
+            end, 'event/DescendantRemoving', player)
+            for _, node in ipairs(player:GetDescendants()) do add(node) end
+            seeding = false
+            changed()
+        end
+        for _, player in ipairs(Players:GetPlayers()) do watchStatistics(player) end
+        self:GiveSignal({ Connected = true, Disconnect = function(connection)
+            connection.Connected = false
+            for player in pairs(watchedPlayers) do unwatchStatistics(player) end
+        end })
         search:GetPropertyChangedSignal('Text'):Connect(queuePlayers)
         self.PlayerRefreshFns = self.PlayerRefreshFns or {}
         table.insert(self.PlayerRefreshFns, queuePlayers)
         self:GiveSignal(Players.PlayerAdded:Connect(function(player)
+            watchStatistics(player)
             self.PlayerJoinTimes[player], self.PlayerJoinTimes[player.UserId] = tick(), tick()
             queuePlayers()
         end))
         self:GiveSignal(Players.PlayerRemoving:Connect(function(player)
+            unwatchStatistics(player)
             if self.Spectating == player then
                 self:StopPlayerView()
             end
