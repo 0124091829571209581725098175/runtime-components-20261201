@@ -52,7 +52,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 116
+Library.PhowgRevision = 117
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.UIFontSize = 12
@@ -1840,6 +1840,43 @@ local function search_token_score(token, haystack)
         position = found + 1
     end
     return math.max(20, 140 - gaps * 2)
+end
+
+function Library:DropdownSearchMatches(values, query, labelForValue, batch)
+    local queries = {}
+    if batch and query:find(',', 1, true) then
+        for term in query:gmatch('[^,]+') do
+            term = term:match('^%s*(.-)%s*$')
+            if term ~= '' then queries[#queries + 1] = term end
+        end
+    else
+        queries[1] = query
+    end
+    local ordered, best, chosen = {}, {}, {}
+    for _, value in ipairs(values) do
+        local label = labelForValue(value)
+        local highest
+        for index, term in ipairs(queries) do
+            local score = term == '' and 0 or self:ScoreSearch(term, label, '', tostring(value))
+            if tostring(value):lower() == term then score = 1000000 end
+            if score then
+                highest = math.max(highest or -math.huge, score)
+                local previous = best[index]
+                if not previous or score > previous[3] or score == previous[3] and tostring(value) < tostring(previous[1]) then
+                    best[index] = { value, label, score }
+                end
+            end
+        end
+        if highest then ordered[#ordered + 1] = { value, label, highest } end
+    end
+    if query ~= '' then
+        table.sort(ordered, function(a, b)
+            if a[3] ~= b[3] then return a[3] > b[3] end
+            return a[2] < b[2]
+        end)
+    end
+    for _, match in pairs(best) do chosen[match[1]] = true end
+    return ordered, chosen
 end
 
 function Library:ScoreSearch(query, label, path, id)
@@ -6508,19 +6545,9 @@ do
 
             local Query = SearchBox.Text:lower():match('^%s*(.-)%s*$')
             local Count = 0
-            local Ordered = {}
-            for _, Value in next, Dropdown.Values do
-                local label = Info.SpecialType == 'Player' and player_dropdown_text(Value) or tostring(Value)
-                local score = Query == '' and 0 or Library:ScoreSearch(Query, label, '', tostring(Value))
-                if score then
-                    Ordered[#Ordered + 1] = { Value, label, score }
-                end
-            end
-            if Query ~= '' then
-                table.sort(Ordered, function(a, b)
-                    return a[3] ~= b[3] and a[3] > b[3] or a[2] < b[2]
-                end)
-            end
+            local Ordered = Library:DropdownSearchMatches(Dropdown.Values, Query, function(Value)
+                return Info.SpecialType == 'Player' and player_dropdown_text(Value) or tostring(Value)
+            end, Info.BatchSearch and Info.Multi)
             for _, match in ipairs(Ordered) do
                 local Value = match[1]
                 Count = Count + 1
@@ -6701,6 +6728,17 @@ do
         end
 
         function Dropdown:ActivateHighlight()
+            local query = SearchBox.Text:lower():match('^%s*(.-)%s*$')
+            if Info.BatchSearch and Info.Multi and query:find(',', 1, true) then
+                local _, matches = Library:DropdownSearchMatches(Dropdown.Values, query, function(value)
+                    return Info.SpecialType == 'Player' and player_dropdown_text(value) or tostring(value)
+                end, true)
+                local selected = table.clone(Dropdown.Value)
+                for value in pairs(matches) do selected[value] = true end
+                Dropdown:SetValue(selected)
+                Library:AttemptSave(Idx, Dropdown)
+                return
+            end
             local Table = Dropdown.Highlight and RowByValue[Dropdown.Highlight]
 
             if Table then
