@@ -7712,7 +7712,8 @@ end
 
 function Library:SetNotificationStyle(style)
     local styles = { ['default'] = 'Default', ['white hat hacker'] = 'white hat hacker',
-        ['juju'] = 'Juju', ['juju success'] = 'Juju success', ['juju alert'] = 'Juju alert', ['juju error'] = 'Juju error' }
+        ['juju'] = 'Juju', ['juju success'] = 'Juju success', ['juju alert'] = 'Juju alert', ['juju error'] = 'Juju error',
+        ['gamesense'] = 'Gamesense', ['gamesensical'] = 'Gamesensical', ['simple'] = 'Simple' }
     self.NotificationStyle = styles[tostring(style):lower()] or 'Default'
     for entry in pairs(self.NotificationEntries or {}) do
         if not entry.Closed then
@@ -7760,6 +7761,19 @@ local function NotificationText(Text, Style)
         return Plain:gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;'), Plain
     end
     local Safe = Plain:gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;')
+    if Style == 'Simple' or Style == 'Gamesensical' then
+        local index = 0
+        local accent = Library.AccentColor
+        local color = string.format('#%02X%02X%02X', math.round(accent.R * 255), math.round(accent.G * 255), math.round(accent.B * 255))
+        local rich = Safe:gsub('%S+', function(word)
+            index += 1
+            if (Style == 'Simple' and index % 2 == 0) or (Style == 'Gamesensical' and (index == 2 or index == 5 or index == 7)) then
+                return '<font color="' .. color .. '">' .. word .. '</font>'
+            end
+            return word
+        end)
+        return rich, Plain
+    end
     local Prefix, Body = Safe:match('^(%[[^%]]+%])%s*(.*)$')
     Prefix, Body = Prefix or '', Body or Safe
     Body = Body:gsub('unsynced', '<font color="#C86173">unsynced</font>')
@@ -7893,7 +7907,7 @@ function Library:BuildNotification(Text, Style, CanDismiss, WithActions, Priorit
     local entry: { [string]: any } = {
         Closed = false,
         Closing = false,
-        Style = self.NotificationStyle or 'Default',
+        Style = (Style == 'Gamesense' or Style == 'Gamesensical' or Style == 'Simple') and Style or (self.NotificationStyle or 'Default'),
         CanDismiss = CanDismiss == true,
         Persistent = Style == 'Progress' or WithActions == true,
         Priority = Priority == true,
@@ -7926,6 +7940,8 @@ function Library:BuildNotification(Text, Style, CanDismiss, WithActions, Priorit
     entry.Scale = self:Create('UIScale', { Parent = outer, Scale = self.ReducedMotion and 1 or 0.94 })
     self:StyleIndicator(outer)
     entry.Edge = outer:FindFirstChild('IndicatorBorder')
+    entry.Inset = outer:FindFirstChild('InsetBorder')
+    entry.Shading = outer:FindFirstChild('PanelShading')
     if entry.Priority and entry.Edge then
         self:RemoveFromRegistry(entry.Edge)
         entry.Edge.Thickness = 3
@@ -8005,6 +8021,14 @@ function Library:BuildNotification(Text, Style, CanDismiss, WithActions, Priorit
         self.RenderedStyle = self.Style
         self.Cat.Visible = self.Style == 'white hat hacker'
         self.Icon.Visible = self.Style:sub(1, 4) == 'Juju'
+        local simple = self.Style == 'Simple'
+        local gamesensical = self.Style == 'Gamesensical'
+        outer.BackgroundTransparency = simple and 1 or 0
+        if self.Edge then self.Edge.Enabled = not simple and not gamesensical end
+        if self.Inset then self.Inset.Visible = not simple and not gamesensical end
+        if self.Accent then self.Accent.Visible = not simple and not gamesensical end
+        if self.Shading then self.Shading.Enabled = not simple end
+        self.Label.TextStrokeTransparency = (simple or gamesensical) and 0 or 1
         if self.Icon.Visible then
             local kind = self.Style:sub(6):lower()
             if kind == '' then
@@ -13597,7 +13621,7 @@ function Library:CreateWindow(...)
                 self.ClassicDefaults = true
                 item:AddDropdown('NotificationStyle', {
                     Text = 'notification style',
-                    Values = { 'Default', 'white hat hacker', 'Juju', 'Juju success', 'Juju alert', 'Juju error' },
+                    Values = { 'Default', 'white hat hacker', 'Gamesense', 'Gamesensical', 'Simple', 'Juju', 'Juju success', 'Juju alert', 'Juju error' },
                     Default = Library.NotificationStyle or 'Default',
                     Callback = function(value)
                         Library:SetNotificationStyle(value)
