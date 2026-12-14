@@ -7973,7 +7973,7 @@ function Library:BuildNotification(Text, Style, CanDismiss, WithActions, Priorit
     entry.Cat = self:CreateLabel({
         Name = 'Cat', Parent = outer, BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 4), Size = UDim2.fromOffset(32, 16),
-        Text = '=^.^=', TextSize = 12, Font = Enum.Font.Code,
+        Text = '\u{25E3}_\u{25E2}', TextSize = 12, Font = Enum.Font.Code,
         TextColor3 = self.AccentColor, TextXAlignment = Enum.TextXAlignment.Right,
         TextYAlignment = Enum.TextYAlignment.Center, Visible = entry.Style == 'white hat hacker', ZIndex = 102,
     })
