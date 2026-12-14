@@ -7711,11 +7711,12 @@ function Library:RefreshKeybindVisibility()
 end
 
 function Library:SetNotificationStyle(style)
-    self.NotificationStyle = tostring(style):lower() == 'white hat hacker' and 'white hat hacker' or 'Default'
+    local styles = { ['default'] = 'Default', ['white hat hacker'] = 'white hat hacker',
+        ['juju'] = 'Juju', ['juju success'] = 'Juju success', ['juju alert'] = 'Juju alert', ['juju error'] = 'Juju error' }
+    self.NotificationStyle = styles[tostring(style):lower()] or 'Default'
     for entry in pairs(self.NotificationEntries or {}) do
         if not entry.Closed then
             entry.Style, entry.Dirty = self.NotificationStyle, true
-            entry.Cat.Visible = entry.Style == 'white hat hacker'
             entry:Update(entry.RawText, entry.Fraction)
         end
     end
@@ -7842,7 +7843,8 @@ function Library:ReflowNotifications()
                 or entry.MeasuredSize ~= entry.Label.TextSize
             then
                 local catWidth = entry.Style == 'white hat hacker' and math.ceil(self:GetTextBounds(entry.Cat.Text, entry.Cat.Font, entry.Cat.TextSize)) or 0
-                local extra = (entry.CanDismiss and 20 or 0) + (catWidth > 0 and catWidth + 4 or 0)
+                local iconWidth = entry.Style:sub(1, 4) == 'Juju' and 21 or 0
+                local extra = (entry.CanDismiss and 20 or 0) + (catWidth > 0 and catWidth + 6 or 0) + iconWidth
                 local natural = self:GetTextBounds(entry.Plain, entry.Label.Font, entry.Label.TextSize)
                 local minimum = entry.Actions and 240 or 100
                 local width = math.clamp(math.ceil(natural) + 16 + extra, math.min(minimum, maxWidth), maxWidth)
@@ -7850,7 +7852,9 @@ function Library:ReflowNotifications()
                 local body = math.max(16, math.ceil(entry.Label.TextSize) + 4)
                 local height = body + 8 + footer
                 entry.Frame.Size = UDim2.fromOffset(width, height)
-                entry.Label.Position, entry.Label.Size = UDim2.fromOffset(8, 4), UDim2.new(1, -16 - extra, 0, body)
+                entry.Label.Position, entry.Label.Size = UDim2.fromOffset(8 + iconWidth, 4), UDim2.new(1, -16 - extra, 0, body)
+                entry.Icon.Position = UDim2.fromOffset(8, 4)
+                entry.Icon.Size = UDim2.fromOffset(16, body)
                 entry.Cat.Position = UDim2.new(1, -8 - (entry.CanDismiss and 20 or 0), 0, 4)
                 entry.Cat.Size = UDim2.fromOffset(catWidth, body)
                 if entry.Track then
@@ -7889,7 +7893,7 @@ function Library:BuildNotification(Text, Style, CanDismiss, WithActions, Priorit
     local entry: { [string]: any } = {
         Closed = false,
         Closing = false,
-        Style = self.NotificationStyle == 'white hat hacker' and 'white hat hacker' or 'Default',
+        Style = self.NotificationStyle or 'Default',
         CanDismiss = CanDismiss == true,
         Persistent = Style == 'Progress' or WithActions == true,
         Priority = Priority == true,
@@ -7947,11 +7951,17 @@ function Library:BuildNotification(Text, Style, CanDismiss, WithActions, Priorit
     entry.Cat = self:CreateLabel({
         Name = 'Cat', Parent = outer, BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 4), Size = UDim2.fromOffset(32, 16),
-        Text = '\u{25E3}_\u{25E2}', TextSize = 12, Font = Enum.Font.Code,
+        Text = '=^.^=', TextSize = 12, Font = Enum.Font.Code,
         TextColor3 = self.AccentColor, TextXAlignment = Enum.TextXAlignment.Right,
         TextYAlignment = Enum.TextYAlignment.Center, Visible = entry.Style == 'white hat hacker', ZIndex = 102,
     })
     self:AddToRegistry(entry.Cat, { TextColor3 = 'AccentColor' }, true)
+    entry.Icon = self:CreateLabel({
+        Name = 'JujuIcon', Parent = outer, BackgroundTransparency = 1,
+        Size = UDim2.fromOffset(16, 16), TextSize = 14, Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Center,
+        Visible = false, ZIndex = 102,
+    })
     entry.Track = self:Create('Frame', {
         Name = 'Progress',
         Parent = outer,
@@ -7991,7 +8001,21 @@ function Library:BuildNotification(Text, Style, CanDismiss, WithActions, Priorit
                 and math.abs(Fraction) < math.huge
                 and math.clamp(Fraction, 0, 1)
             or nil
-        if self.Plain ~= nil and self.RawText == NewText and self.Fraction == fraction then return end
+        if self.Plain ~= nil and self.RawText == NewText and self.Fraction == fraction and self.RenderedStyle == self.Style then return end
+        self.RenderedStyle = self.Style
+        self.Cat.Visible = self.Style == 'white hat hacker'
+        self.Icon.Visible = self.Style:sub(1, 4) == 'Juju'
+        if self.Icon.Visible then
+            local kind = self.Style:sub(6):lower()
+            if kind == '' then
+                local message = tostring(NewText):lower()
+                kind = (message:find('fail', 1, true) or message:find('error', 1, true)) and 'error'
+                    or (message:find('warn', 1, true) or message:find('unable', 1, true)) and 'alert' or 'success'
+            end
+            self.Icon.Text = kind == 'error' and 'x' or kind == 'alert' and '!' or '+'
+            self.Icon.TextColor3 = kind == 'error' and Color3.fromRGB(255, 60, 63)
+                or kind == 'alert' and Color3.fromRGB(255, 225, 0) or Color3.fromRGB(174, 255, 0)
+        end
         self.Dirty = self.Dirty or self.Plain ~= plain or (self.Fraction ~= nil) ~= (fraction ~= nil)
         self.RawText = NewText
         self.Label.RichText = true
@@ -13573,7 +13597,7 @@ function Library:CreateWindow(...)
                 self.ClassicDefaults = true
                 item:AddDropdown('NotificationStyle', {
                     Text = 'notification style',
-                    Values = { 'Default', 'white hat hacker' },
+                    Values = { 'Default', 'white hat hacker', 'Juju', 'Juju success', 'Juju alert', 'Juju error' },
                     Default = Library.NotificationStyle or 'Default',
                     Callback = function(value)
                         Library:SetNotificationStyle(value)
