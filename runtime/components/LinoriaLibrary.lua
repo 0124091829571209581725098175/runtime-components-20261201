@@ -7760,6 +7760,9 @@ local function NotificationText(Text, Style)
         Plain = '> [ phowg host ] ' .. Plain:gsub('^%[phowg host%]%s*', '')
         return Plain:gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;'), Plain
     end
+    if Style == 'Simple' then
+        Plain = '> ' .. Plain:gsub('^%[phowg host%]%s*', '')
+    end
     local Safe = Plain:gsub('&', '&amp;'):gsub('<', '&lt;'):gsub('>', '&gt;')
     if Style == 'Simple' or Style == 'Gamesensical' then
         local index = 0
