@@ -5720,17 +5720,19 @@ do
             PopupAnchor = DropdownOuter,
             Parent = ScreenGui,
         })
+        local PopupScale = Library:ApplyScaleTo(ListOuter)
 
         local ListHeight, ListWidth = MAX_DROPDOWN_ITEMS * 20 + 2, nil
         local function RecalculateListPosition()
+            local scale = math.max(PopupScale.Scale, 0.01)
             local Position, Size = Library:GetDropdownLayout(
                 DropdownOuter.AbsolutePosition - ScreenGui.AbsolutePosition,
-                Vector2.new(math.max(DropdownOuter.AbsoluteSize.X, ListWidth or 0), DropdownOuter.AbsoluteSize.Y),
-                ListHeight,
+                Vector2.new(math.max(DropdownOuter.AbsoluteSize.X, (ListWidth or 0) * scale), DropdownOuter.AbsoluteSize.Y),
+                ListHeight * scale,
                 ScreenGui.AbsoluteSize
             )
             ListOuter.Position = Position
-            ListOuter.Size = Size
+            ListOuter.Size = UDim2.fromOffset(Size.X.Offset / scale, Size.Y.Offset / scale)
         end
 
         local function RecalculateListSize(YSize)
@@ -5740,6 +5742,7 @@ do
 
         RecalculateListPosition()
         RecalculateListSize()
+        PopupScale:GetPropertyChangedSignal('Scale'):Connect(RecalculateListPosition)
 
         Library:BindPopupPosition(DropdownOuter, ListOuter, RecalculateListPosition)
 
