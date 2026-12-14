@@ -2396,6 +2396,11 @@ function utility.funcs.update(player, record, delta, frame)
     frame = frame or frameContext(delta)
     local character = record.Character
     local root, humanoid = record.Root, record.Humanoid
+    local body = character and character:FindFirstChild('BodyEffects')
+    local knocked = body and (body:FindFirstChild('K.O') or body:FindFirstChild('KO'))
+    if player ~= LocalPlayer and knocked and knocked.Value == true and record.Anchor and record.Anchor.Parent then
+        root = record.Anchor
+    end
     local camera = frame.Camera
     if
         not character
