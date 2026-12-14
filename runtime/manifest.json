@@ -641,8 +641,8 @@
     {
       "Target": "components/esp library.lua",
       "Path": "components/esp%20library.lua",
-      "Bytes": 118936,
-      "Sha": "39172939ea9ed7107dbc4ed68ccb00f9843519d3"
+      "Bytes": 119626,
+      "Sha": "25ea4cbd7c5bac93f86ef4fd9b945095eb6700cb"
     },
     {
       "Target": "components/host_.luau",

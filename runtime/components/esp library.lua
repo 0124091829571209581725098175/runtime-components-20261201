@@ -1760,7 +1760,11 @@ local function subscribeIdentity(record)
         connection:Disconnect()
     end
     record.IdentityConnections = {}
-    record.PlayerName, record.DisplayName, record.NameText = player.Name, player.DisplayName, nil
+    local function badgeValue()
+        local value = player:GetAttribute('GroupBadge')
+        return type(value) == 'string' and value:match('^%s*(.-)%s*$') or ''
+    end
+    record.PlayerName, record.DisplayName, record.GroupBadge, record.NameText = player.Name, player.DisplayName, badgeValue(), nil
     if wanted then
         local function refresh()
             record.PlayerName, record.DisplayName, record.NameText = player.Name, player.DisplayName, nil
@@ -1781,6 +1785,17 @@ local function subscribeIdentity(record)
             'esp display name',
             true,
             'property/DisplayName',
+            player
+        )
+        record.IdentityConnections[3] = connect(
+            player:GetAttributeChangedSignal('GroupBadge'),
+            function()
+                record.GroupBadge = badgeValue()
+            end,
+            player,
+            'esp group badge',
+            true,
+            'attribute/GroupBadge',
             player
         )
     end
@@ -2569,8 +2584,10 @@ function utility.funcs.update(player, record, delta, frame)
         local tag = flagged
                 and (record.LockFlagged == 1 and ' [E] (not sure)' or record.LockFlagged == 2 and ' [E] (suspected)' or record.LockFlagged == 3 and ' [E] (flagged)' or ' [E] (bannable)')
             or ''
-        if record.TagBase ~= record.NameText or record.NameTag ~= tag then
-            record.TagBase, record.NameTag, record.TaggedName = record.NameText, tag, record.NameText .. tag
+        local badge = record.GroupBadge or ''
+        if record.TagBase ~= record.NameText or record.NameTag ~= tag or record.NameBadge ~= badge then
+            record.TagBase, record.NameTag, record.NameBadge = record.NameText, tag, badge
+            record.TaggedName = (badge ~= '' and badge .. ' ' or '') .. record.NameText .. tag
         end
         local text = record.TaggedName
         local nameColor = flagged and settings.DetectCheaters.RedName and cheaterRed or color or settings.Name.Color
