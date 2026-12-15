@@ -13371,7 +13371,7 @@ function Library:CreateWindow(...)
             end
             local function height(column)
                 local total, count = 0, 0
-                for _, child in ipairs(column:GetChildren()) do
+                for _, child in ipairs(column.GetChildren(column) or {}) do
                     if child:IsA('GuiObject') and child.Visible then
                         total = total + child.Size.Y.Offset
                         count = count + 1
