@@ -1862,6 +1862,11 @@ function ESP:SetBarGradient(record, kind, first, last, horizontal, inverted, shi
 end
 local function effects(player, record, protected, color, limited)
     local settings, root = ESP.Settings, record.Root
+    local options = ESP.PhowgColorOptions
+    local function pickerAlpha(name)
+        local option = options and options[name]
+        return math.clamp(tonumber(option and option.Transparency) or 0, 0, 1)
+    end
     local transform = record.ClientCFrame and record.ClientCFrame * root.CFrame:Inverse()
     if settings.Chams.Enabled and not limited then
         record.ChamsVisible = true
@@ -1881,6 +1886,7 @@ local function effects(player, record, protected, color, limited)
                 end
                 local partSize, offset, tint, transparency =
                     part.Size, settings.Chams.Offset, color or settings.Chams.Color, settings.Chams.Transparency
+                transparency = 1 - (1 - transparency) * (1 - pickerAlpha('player_esp_chams_color'))
                 if state.Size ~= partSize or state.Offset ~= offset then
                     adornment.Size = partSize + offset
                     state.Size, state.Offset = partSize, offset
@@ -1930,6 +1936,9 @@ local function effects(player, record, protected, color, limited)
         local depth = shield and Enum.HighlightDepthMode.AlwaysOnTop or settings.Highlight.DepthMode
         local fillTransparency = shield and settings.ForceField.FillTransparency or settings.Highlight.FillTransparency
         local outlineTransparency = shield and settings.ForceField.OutlineTransparency or settings.Highlight.OutlineTransparency
+        local alpha = pickerAlpha(shield and 'player_esp_forcefield_color' or 'player_esp_highlight_color')
+        fillTransparency = 1 - (1 - fillTransparency) * (1 - alpha)
+        outlineTransparency = 1 - (1 - outlineTransparency) * (1 - alpha)
         if not state.Enabled then
             highlight.Enabled, state.Enabled = true, true
         end
@@ -2298,6 +2307,16 @@ function ESP:RenderBoxStyle(record, position, size, color, opacity, hideEffects,
         end
     end
 end
+local pickerTransparency = {
+    Name = 'player_esp_name_color', Distance = 'distance_esp_color', ToolText = 'player_esp_tool_color',
+    CrewText = 'player_esp_crew_color', CrewCount = 'player_esp_crew_color',
+    HealthText = 'player_esp_health_text_color', WantedText = 'player_esp_wanted_color',
+    ForceFieldText = 'player_esp_forcefield_color', AccuracyText = 'player_esp_accuracy_color',
+    CountryText = 'player_esp_country_color', MoneyText = 'player_esp_money_color',
+    DeviceText = 'player_esp_device_color', InventoryText = 'player_esp_inventory_color',
+    FlagsText = 'player_esp_flags_color', WeaponIcon = 'player_esp_weapon_icon_color',
+    Tracer = 'player_esp_tracer_color', TracerOutline = 'player_esp_tracer_color',
+}
 local function frameContext(delta)
     local settings, camera, environment = ESP.Settings, Workspace.CurrentCamera, getgenv()
     local cameraFrame = camera and camera.CFrame
@@ -2910,6 +2929,15 @@ function utility.funcs.update(player, record, delta, frame)
     effects(player, record, protected, color, hideEffects)
     if ESP.PhowgRenderBars then
         ESP.PhowgRenderBars(ESP, player, record, frame.Now)
+    end
+    local pickerOptions = ESP.PhowgColorOptions
+    if pickerOptions then
+        for drawingName, optionName in pairs(pickerTransparency) do
+            local drawing, option = draws[drawingName], pickerOptions[optionName]
+            local alpha = option and tonumber(option.Transparency) or 0
+            local value = opacity * (1 - math.clamp(alpha or 0, 0, 1))
+            if drawing and drawing.Transparency ~= value then drawing.Transparency = value end
+        end
     end
     profileStage(frame, 'EffectsMs', effectsStarted)
 end

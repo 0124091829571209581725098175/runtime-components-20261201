@@ -3249,9 +3249,10 @@ do
                     local MinX = TransInner.AbsolutePosition.X
                     local MaxX = MinX + TransInner.AbsoluteSize.X
                     local MouseX = math.clamp(PX, MinX, MaxX)
-
-                    ColorPicker.Transparency = 1 - ((MouseX - MinX) / (MaxX - MinX))
-                    ColorPicker:Display()
+                    if MaxX > MinX then
+                        ColorPicker.Transparency = math.clamp(1 - ((MouseX - MinX) / (MaxX - MinX)), 0, 1)
+                        ColorPicker:Display()
+                    end
 
                     RenderStepped:Wait()
                 end
@@ -7316,7 +7317,8 @@ function Library:SetUIFont(Name)
     end
     self.Font, self.UIFontName = font, Name
     for _, object in ipairs(ScreenGui:GetDescendants()) do
-        if object:IsA('TextLabel') or object:IsA('TextButton') or object:IsA('TextBox') then
+        if (object:IsA('TextLabel') or object:IsA('TextButton') or object:IsA('TextBox'))
+            and not object:GetAttribute('PhowgFixedFont') then
             object.Font = font
             if nerd and self.NerdFontFace then
                 pcall(function()
@@ -7789,6 +7791,7 @@ local function NotificationText(Text, Style)
 end
 function Library:RefreshNotifications()
     if self.Unloaded or self.NotificationRefreshQueued then return end
+    for entry in pairs(self.NotificationEntries or {}) do entry.Dirty = true end
     self.NotificationRefreshQueued = true
     task.defer(function()
         self.NotificationRefreshQueued = false
@@ -7859,13 +7862,15 @@ function Library:ReflowNotifications()
                 entry.Dirty
                 or entry.LayoutWidth ~= maxWidth
                 or entry.LayoutHeight ~= maxHeight
-                or entry.MeasuredFont ~= entry.Label.Font
+                or entry.MeasuredFont ~= entry.Label.FontFace
                 or entry.MeasuredSize ~= entry.Label.TextSize
             then
                 local catWidth = entry.Style == 'white hat hacker' and math.ceil(self:GetTextBounds(entry.Cat.Text, entry.Cat.Font, entry.Cat.TextSize)) or 0
                 local iconWidth = entry.Style:sub(1, 4) == 'Juju' and 21 or 0
                 local extra = (entry.CanDismiss and 20 or 0) + (catWidth > 0 and catWidth + 6 or 0) + iconWidth
                 local natural = self:GetTextBounds(entry.Plain, entry.Label.Font, entry.Label.TextSize)
+                local rendered = entry.Label.TextBounds.X / scale
+                if rendered > 0 then natural = math.max(natural, rendered) end
                 local minimum = entry.Actions and 240 or 100
                 local width = math.clamp(math.ceil(natural) + 16 + extra, math.min(minimum, maxWidth), maxWidth)
                 local footer = (hasProgress and 4 or 0) + (entry.Actions and 26 or 0)
@@ -7885,7 +7890,7 @@ function Library:ReflowNotifications()
                     entry.Actions.Position = UDim2.fromOffset(8, body + 8 + (hasProgress and 4 or 0))
                 end
                 entry.Height, entry.LayoutWidth, entry.LayoutHeight, entry.MeasuredFont, entry.MeasuredSize, entry.Dirty =
-                    height, maxWidth, maxHeight, entry.Label.Font, entry.Label.TextSize, false
+                    height, maxWidth, maxHeight, entry.Label.FontFace, entry.Label.TextSize, false
             end
             if hasProgress then
                 entry.Fill.Size = UDim2.fromScale(entry.Fraction, 1)
@@ -7977,6 +7982,8 @@ function Library:BuildNotification(Text, Style, CanDismiss, WithActions, Priorit
         TextColor3 = self.AccentColor, TextXAlignment = Enum.TextXAlignment.Right,
         TextYAlignment = Enum.TextYAlignment.Center, Visible = entry.Style == 'white hat hacker', ZIndex = 102,
     })
+    entry.Cat:SetAttribute('PhowgFixedFont', true)
+    entry.Cat.Font = Enum.Font.Code
     self:AddToRegistry(entry.Cat, { TextColor3 = 'AccentColor' }, true)
     entry.Icon = self:CreateLabel({
         Name = 'JujuIcon', Parent = outer, BackgroundTransparency = 1,
