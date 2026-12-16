@@ -975,7 +975,7 @@ function utility.funcs.clear_esp(player, record)
     end
 end
 local statKeys =
-    { 'LockFlagged', 'AimLandAllTime', 'AimShotsAllTime', 'ShotLand', 'ShotTotal', 'Country', 'Device', 'Currency' }
+    { 'LockFlagged', 'ShotLand', 'ShotTotal', 'Country', 'Device', 'Currency' }
 local countryNames = {
     ['AD'] = 'Andorra',
     ['AE'] = 'United Arab Emirates',
@@ -1504,17 +1504,18 @@ local function refreshStats(record, changedKey)
     if not changedKey or changedKey == 'LockFlagged' then
         record.LockFlagged = numeric(values.LockFlagged) or 0
     end
-    if not changedKey or changedKey:sub(1, 3) == 'Aim' or changedKey == 'ShotLand' or changedKey == 'ShotTotal' then
+    if not changedKey or changedKey == 'ShotLand' or changedKey == 'ShotTotal' then
         local function accuracy(hits, shots)
-            hits, shots = numeric(hits), numeric(shots)
+            hits, shots = tonumber(hits), tonumber(shots)
             return hits
                     and shots
+                    and hits == hits and shots == shots
+                    and math.abs(hits) < math.huge and shots < math.huge
                     and shots > 0
                     and string.format('A: %%%d', math.round(clamp(hits / shots * 100, 0, 100)))
                 or 'A: N/A'
         end
-        record.AccuracyAllTime = accuracy(values.AimLandAllTime, values.AimShotsAllTime)
-        record.AccuracySession = accuracy(values.ShotLand, values.ShotTotal)
+        record.AccuracyGame = accuracy(values.ShotLand, values.ShotTotal)
     end
     if not changedKey or changedKey == 'Device' then
         record.DeviceText = type(values.Device) == 'string' and values.Device ~= '' and ('device: ' .. values.Device)
@@ -1569,7 +1570,7 @@ local function bindStats(record, mask, seed)
             or key == 'Country' and mask:find('country', 1, true)
             or key == 'Device' and mask:find('device', 1, true)
             or key == 'Currency' and mask:find('money', 1, true)
-            or (key:sub(1, 3) == 'Aim' or key == 'ShotLand' or key == 'ShotTotal')
+            or (key == 'ShotLand' or key == 'ShotTotal')
                 and mask:find('accuracy', 1, true)
         if use then
             needed[key] = true
@@ -1598,12 +1599,14 @@ local function bindStats(record, mask, seed)
         for key in pairs(needed) do
             local sources = record.StatSources[key]
             local sourceCount = #sources
-            if candidate or node:GetAttribute(key) ~= nil then
+            local accuracyKey = key == 'ShotLand' or key == 'ShotTotal'
+            if not accuracyKey and (candidate or node:GetAttribute(key) ~= nil) then
                 local source = { Object = node, Attribute = true, Priority = node == player and 10 or 20 }
                 sources[#sources + 1] = source
                 bindings.Sources[#bindings.Sources + 1] = { Key = key, Source = source }
             end
-            if node.Name == key and node:IsA('ValueBase') then
+            if node.Name == key and node:IsA('ValueBase')
+                and (not accuracyKey or node.Parent == player:FindFirstChild('DataFolder')) then
                 local preferred = (key == 'LockFlagged' or key == 'Currency')
                     and node.Parent == player:FindFirstChild('DataFolder')
                 local source = { Object = node, Priority = preferred and 0 or 30 }
@@ -2945,9 +2948,7 @@ function utility.funcs.update(player, record, delta, frame)
     end
     local rightTop, rightLineHeight = sideTop, math.max(lineStep, lineHeight)
     if settings.Accuracy.Enabled and not hideSecondary then
-        local text = (settings.Accuracy.Mode == 'this session' or settings.Accuracy.Mode == 'this server')
-                and record.AccuracySession
-            or record.AccuracyAllTime
+        local text = record.AccuracyGame
         label(
             draws.AccuracyText,
             true,
