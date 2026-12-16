@@ -657,6 +657,24 @@ local function getArmor(character)
     local body = character and character:FindFirstChild('BodyEffects')
     return body and body:FindFirstChild('Armor')
 end
+local function syncNormalNameHealth(record)
+    local state = record.NormalNameState
+    local humanoid = state and state.Humanoid
+    if not humanoid or not humanoid.Parent then return end
+    local viewerCharacter = LocalPlayer.Character
+    local viewer = viewerCharacter and viewerCharacter:FindFirstChildOfClass('Humanoid')
+    local desired = state.DisplayType == Enum.HumanoidDisplayDistanceType.Viewer
+        and humanoid.DisplayDistanceType ~= Enum.HumanoidDisplayDistanceType.None
+        and viewer and viewer.HealthDisplayDistance or nil
+    if desired ~= nil then
+        state.ForcedHealthDistance = desired
+        if humanoid.HealthDisplayDistance ~= desired then humanoid.HealthDisplayDistance = desired end
+    elseif state.ForcedHealthDistance ~= nil then
+        local previous = state.ForcedHealthDistance
+        state.ForcedHealthDistance = nil
+        if humanoid.HealthDisplayDistance == previous then humanoid.HealthDisplayDistance = state.HealthDistance end
+    end
+end
 local function restoreNormalName(record)
     local state = record.NormalNameState
     if not state then
@@ -666,8 +684,22 @@ local function restoreNormalName(record)
     if state.Connection then
         state.Connection:Disconnect()
     end
+    if state.TypeConnection then
+        state.TypeConnection:Disconnect()
+    end
+    if state.HealthConnection then
+        state.HealthConnection:Disconnect()
+    end
+    if state.Humanoid.Parent and state.ForcedHealthDistance ~= nil
+        and state.Humanoid.HealthDisplayDistance == state.ForcedHealthDistance then
+        state.Humanoid.HealthDisplayDistance = state.HealthDistance
+    end
     if state.Humanoid.Parent and state.Humanoid.NameDisplayDistance == 0 then
         state.Humanoid.NameDisplayDistance = state.Distance
+    end
+    if state.Humanoid.Parent and state.ForcedDisplayType
+        and state.Humanoid.DisplayDistanceType == Enum.HumanoidDisplayDistanceType.Subject then
+        state.Humanoid.DisplayDistanceType = state.DisplayType
     end
 end
 local function syncNormalName(record)
@@ -685,7 +717,8 @@ local function syncNormalName(record)
     if not wanted or state then
         return
     end
-    state = { Humanoid = humanoid, Distance = humanoid.NameDisplayDistance }
+    state = { Humanoid = humanoid, Distance = humanoid.NameDisplayDistance,
+        DisplayType = humanoid.DisplayDistanceType, HealthDistance = humanoid.HealthDisplayDistance }
     record.NormalNameState = state
     state.Connection = connect(humanoid:GetPropertyChangedSignal('NameDisplayDistance'), function()
         if record.NormalNameState == state and humanoid.NameDisplayDistance ~= 0 then
@@ -693,8 +726,72 @@ local function syncNormalName(record)
             humanoid.NameDisplayDistance = 0
         end
     end, record.Player, 'esp normal name distance', true)
+    state.TypeConnection = connect(humanoid:GetPropertyChangedSignal('DisplayDistanceType'), function()
+        if record.NormalNameState == state then
+            local current = humanoid.DisplayDistanceType
+            if current ~= Enum.HumanoidDisplayDistanceType.Subject then
+                state.DisplayType = current
+                state.ForcedDisplayType = current == Enum.HumanoidDisplayDistanceType.Viewer
+                if current == Enum.HumanoidDisplayDistanceType.Viewer then
+                    humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Subject
+                end
+                syncNormalNameHealth(record)
+            elseif not state.ForcedDisplayType then
+                state.DisplayType = current
+                syncNormalNameHealth(record)
+            end
+        end
+    end, record.Player, 'esp normal name display type', true)
+    state.HealthConnection = connect(humanoid:GetPropertyChangedSignal('HealthDisplayDistance'), function()
+        if record.NormalNameState ~= state then return end
+        local current = humanoid.HealthDisplayDistance
+        if state.ForcedHealthDistance == nil or current ~= state.ForcedHealthDistance then
+            state.HealthDistance = current
+            syncNormalNameHealth(record)
+        end
+    end, record.Player, 'esp normal name health distance', true)
+    if humanoid.DisplayDistanceType == Enum.HumanoidDisplayDistanceType.Viewer then
+        state.ForcedDisplayType = true
+        humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Subject
+    end
     humanoid.NameDisplayDistance = 0
+    syncNormalNameHealth(record)
 end
+local viewerNameHealthConnection, viewerNameChildConnection, viewerNameRemovedConnection
+local viewerNameHumanoid
+local function refreshViewerNameHealth()
+    for _, record in pairs(cache) do syncNormalNameHealth(record) end
+end
+local function bindViewerNameHealth(character)
+    if viewerNameHealthConnection then viewerNameHealthConnection:Disconnect(); viewerNameHealthConnection = nil end
+    if viewerNameChildConnection then viewerNameChildConnection:Disconnect(); viewerNameChildConnection = nil end
+    if viewerNameRemovedConnection then viewerNameRemovedConnection:Disconnect(); viewerNameRemovedConnection = nil end
+    viewerNameHumanoid = nil
+    if not character then refreshViewerNameHealth(); return end
+    local function attachViewer()
+        if not alive or character ~= LocalPlayer.Character then return end
+        local humanoid = character:FindFirstChildOfClass('Humanoid')
+        if humanoid and viewerNameHumanoid == humanoid then return end
+        if viewerNameHealthConnection then viewerNameHealthConnection:Disconnect(); viewerNameHealthConnection = nil end
+        viewerNameHumanoid = humanoid
+        if not humanoid then refreshViewerNameHealth(); return end
+        viewerNameHealthConnection = humanoid:GetPropertyChangedSignal('HealthDisplayDistance'):Connect(refreshViewerNameHealth)
+        refreshViewerNameHealth()
+    end
+    viewerNameChildConnection = character.ChildAdded:Connect(function(child)
+        if child:IsA('Humanoid') then attachViewer() end
+    end)
+    viewerNameRemovedConnection = character.ChildRemoved:Connect(function(child)
+        if child == viewerNameHumanoid then
+            viewerNameHumanoid = nil
+            if viewerNameHealthConnection then viewerNameHealthConnection:Disconnect(); viewerNameHealthConnection = nil end
+            task.defer(attachViewer)
+        end
+    end)
+    attachViewer()
+end
+connect(LocalPlayer.CharacterAdded, bindViewerNameHealth, LocalPlayer, 'esp viewer name health')
+bindViewerNameHealth(LocalPlayer.Character)
 local function bind(record, character)
     restoreNormalName(record)
     for _, connection in ipairs(record.CharacterConnections or {}) do
@@ -3133,6 +3230,10 @@ ESP._Cleanup = function()
         return
     end
     alive, enabled = false, false
+    if viewerNameHealthConnection then viewerNameHealthConnection:Disconnect(); viewerNameHealthConnection = nil end
+    if viewerNameChildConnection then viewerNameChildConnection:Disconnect(); viewerNameChildConnection = nil end
+    if viewerNameRemovedConnection then viewerNameRemovedConnection:Disconnect(); viewerNameRemovedConnection = nil end
+    viewerNameHumanoid = nil
     ESP.RenderBound = false
     if renderBound then
         RunService:UnbindFromRenderStep(renderName)
