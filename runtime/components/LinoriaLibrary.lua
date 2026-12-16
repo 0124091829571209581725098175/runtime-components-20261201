@@ -7,6 +7,14 @@ local RunService = game:GetService('RunService')
 local TweenService = game:GetService('TweenService')
 local RenderStepped = RunService.RenderStepped
 local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then
+    assert(RunService:IsClient(), 'LinoriaLibrary requires a Roblox client')
+    local playerChanged = Players:GetPropertyChangedSignal('LocalPlayer')
+    while not Players.LocalPlayer do
+        playerChanged:Wait()
+    end
+    LocalPlayer = Players.LocalPlayer
+end
 local Mouse = LocalPlayer:GetMouse()
 
 local ProtectGui = protectgui or (syn and syn.protect_gui) or function() end
