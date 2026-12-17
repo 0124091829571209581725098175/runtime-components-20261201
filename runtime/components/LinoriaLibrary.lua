@@ -5706,11 +5706,6 @@ do
             ZIndex = 7,
             Parent = DropdownInner,
         })
-        local ItemListTextSize = ItemList.TextSize
-        ItemList:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
-            Library:FitText(ItemList)
-        end)
-
         Library:OnHighlight(DropdownOuter, DropdownOuter, { BorderColor3 = 'AccentColor' }, { BorderColor3 = 'Black' })
 
         if type(Info.Tooltip) == 'string' then
@@ -5820,8 +5815,6 @@ do
             end
             ItemList.Text = Info.SpecialType == 'Player' and (Str == '' and '--' or Str)
                 or tostring(Str == '' and '--' or Str):lower()
-            ItemList.TextSize = ItemListTextSize
-            Library:FitText(ItemList)
             if Info.Dangerous then
                 ItemList.TextColor3 = Library.RiskColor
                 Library.RegistryMap[ItemList].Properties.TextColor3 = 'RiskColor'
