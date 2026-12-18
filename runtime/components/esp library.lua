@@ -975,7 +975,7 @@ function utility.funcs.clear_esp(player, record)
     end
 end
 local statKeys =
-    { 'LockFlagged', 'ShotLand', 'ShotTotal', 'Country', 'Device', 'Currency' }
+    { 'LockFlagged', 'ShotLand', 'ShotTotal', 'AimLandAllTime', 'AimShotsAllTime', 'Country', 'Device', 'Currency' }
 local countryNames = {
     ['AD'] = 'Andorra',
     ['AE'] = 'United Arab Emirates',
@@ -1504,7 +1504,8 @@ local function refreshStats(record, changedKey)
     if not changedKey or changedKey == 'LockFlagged' then
         record.LockFlagged = numeric(values.LockFlagged) or 0
     end
-    if not changedKey or changedKey == 'ShotLand' or changedKey == 'ShotTotal' then
+    if not changedKey or changedKey == 'ShotLand' or changedKey == 'ShotTotal'
+        or changedKey == 'AimLandAllTime' or changedKey == 'AimShotsAllTime' then
         local function accuracy(hits, shots)
             hits, shots = tonumber(hits), tonumber(shots)
             return hits
@@ -1516,6 +1517,7 @@ local function refreshStats(record, changedKey)
                 or 'A: N/A'
         end
         record.AccuracyGame = accuracy(values.ShotLand, values.ShotTotal)
+        record.AccuracyAllTime = accuracy(values.AimLandAllTime, values.AimShotsAllTime)
     end
     if not changedKey or changedKey == 'Device' then
         record.DeviceText = type(values.Device) == 'string' and values.Device ~= '' and ('device: ' .. values.Device)
@@ -1570,7 +1572,7 @@ local function bindStats(record, mask, seed)
             or key == 'Country' and mask:find('country', 1, true)
             or key == 'Device' and mask:find('device', 1, true)
             or key == 'Currency' and mask:find('money', 1, true)
-            or (key == 'ShotLand' or key == 'ShotTotal')
+            or (key == 'ShotLand' or key == 'ShotTotal' or key == 'AimLandAllTime' or key == 'AimShotsAllTime')
                 and mask:find('accuracy', 1, true)
         if use then
             needed[key] = true
@@ -2949,7 +2951,7 @@ function utility.funcs.update(player, record, delta, frame)
     end
     local rightTop, rightLineHeight = sideTop, math.max(lineStep, lineHeight)
     if settings.Accuracy.Enabled and not hideSecondary then
-        local text = record.AccuracyGame
+        local text = settings.Accuracy.Mode == 'all time' and record.AccuracyAllTime or record.AccuracyGame
         label(
             draws.AccuracyText,
             true,
