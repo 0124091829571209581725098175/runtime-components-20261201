@@ -301,9 +301,18 @@ function Library:RunCallback(callback, ...)
 end
 function Library:SortGroupboxControls()
     local rank = { toggle = 1, other = 2, slider = 3 }
-    local groups = {}
-    for _, group in ipairs(self.Groupboxes or {}) do groups[#groups + 1] = group end
-    for _, group in ipairs(self.DependencyBoxes or {}) do groups[#groups + 1] = group end
+    local groups, seen = {}, {}
+    local function addGroup(group)
+        if group and not seen[group] then
+            seen[group] = true
+            groups[#groups + 1] = group
+        end
+    end
+    for _, group in ipairs(self.Groupboxes or {}) do addGroup(group) end
+    for _, group in ipairs(self.DependencyBoxes or {}) do
+        addGroup(group.ParentGroupbox)
+        addGroup(group)
+    end
     for _, groupbox in ipairs(groups) do
         local container = groupbox.Container
         if container and container.Parent then
@@ -7061,7 +7070,7 @@ do
             end
             self:Update(true)
         end
-        Depbox.Container, Depbox.Holder = Frame, Holder
+        Depbox.Container, Depbox.Holder, Depbox.ParentGroupbox = Frame, Holder, self
         Library.DependencyHolders[Holder] = Depbox
         Depbox.ControlGroup, Depbox.RootTab = self.ControlGroup or self, self.RootTab
         setmetatable(Depbox, BaseGroupbox)
