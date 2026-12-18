@@ -52,7 +52,7 @@ local Library: { [string]: any } = {
     OutlineColor = Color3.fromRGB(45, 45, 45),
     RiskColor = Color3.fromRGB(255, 50, 50),
     Black = Color3.new(0, 0, 0),
-    Font = Enum.Font.Michroma,
+    Font = Enum.Font.Ubuntu,
     OpenedFrames = {},
     DependencyBoxes = {},
     Signals = {},
@@ -301,7 +301,10 @@ function Library:RunCallback(callback, ...)
 end
 function Library:SortGroupboxControls()
     local rank = { toggle = 1, other = 2, slider = 3 }
-    for _, groupbox in ipairs(self.Groupboxes or {}) do
+    local groups = {}
+    for _, group in ipairs(self.Groupboxes or {}) do groups[#groups + 1] = group end
+    for _, group in ipairs(self.DependencyBoxes or {}) do groups[#groups + 1] = group end
+    for _, groupbox in ipairs(groups) do
         local container = groupbox.Container
         if container and container.Parent then
             local items, order, lastClass = {}, 0, 'other'
@@ -319,15 +322,36 @@ function Library:SortGroupboxControls()
                     items[#items + 1] = { Object = child, Rank = rank[class] or 2, Order = order }
                 end
             end
+            local attached, dependent = {}, {}
+            for _, item in ipairs(items) do
+                local box = self.DependencyHolders and self.DependencyHolders[item.Object]
+                local control = box and box.Dependencies and box.Dependencies[1] and box.Dependencies[1][1]
+                local anchor = control and (control.WorkspaceRow or control.TextLabel or control.Outer)
+                while anchor and anchor.Parent ~= container do anchor = anchor.Parent end
+                if anchor and anchor ~= item.Object then
+                    attached[anchor] = attached[anchor] or {}
+                    table.insert(attached[anchor], item)
+                    dependent[item.Object] = true
+                end
+            end
             table.sort(items, function(a, b)
                 return a.Rank == b.Rank and a.Order < b.Order or a.Rank < b.Rank
             end)
-            for index, item in ipairs(items) do
-                item.Object.LayoutOrder = index
+            local position, placed = 0, {}
+            local function place(item)
+                if placed[item.Object] then return end
+                placed[item.Object] = true
+                position += 1
+                item.Object.LayoutOrder = position
                 if item.Rank == rank.toggle and item.Object.Name == 'ControlSpacer' then
                     item.Object.Size = UDim2.new(1, 0, 0, 1)
                 end
+                for _, child in ipairs(attached[item.Object] or {}) do place(child) end
             end
+            for _, item in ipairs(items) do
+                if not dependent[item.Object] then place(item) end
+            end
+            for _, item in ipairs(items) do place(item) end
             groupbox:Resize()
         end
     end
@@ -7057,7 +7081,7 @@ Library.ReducedMotion = false
 Library.NotifyDuration = 5
 Library.StreamerMode = 'Off'
 Library.StreamerNames = {}
-Library.UIFontName = 'RobotoMono'
+Library.UIFontName = 'Ubuntu'
 Library.UIFonts = {
     'SourceSans',
     'JetBrains Mono Nerd',

@@ -339,7 +339,7 @@ ESP.Settings = {
         MaxDistance = 1000,
     },
     Misc = {
-        FontName = 'Code',
+        FontName = 'Ubuntu',
         LabelGap = 1,
         Glow = false,
         Offset = Vector3.new(0, 0.5, 0),
@@ -406,7 +406,7 @@ local function materializedDrawing(kind, owner, record)
     local stroke
     if kind == 'Text' then
         item.Font, item.TextSize, item.TextColor3, item.TextStrokeColor3, item.TextStrokeTransparency =
-            Enum.Font.Code, 13, white, black, 0
+            Enum.Font.Ubuntu, 13, white, black, 0
         item.Size, item.TextXAlignment, item.TextYAlignment =
             UDim2.fromOffset(200, 18), Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
     elseif kind == 'Square' then
@@ -2082,7 +2082,7 @@ local function label(draw, shown, text, position, color, size)
         if state.Size ~= size then
             draw.Size, state.Size = size, size
         end
-        local fontName = ESP.Settings.Misc.FontName or 'Code'
+        local fontName = ESP.Settings.Misc.FontName or 'Ubuntu'
         if state.FontName ~= fontName then
             local ok, font = pcall(function()
                 return Enum.Font[fontName]
