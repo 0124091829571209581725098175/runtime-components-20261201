@@ -2834,6 +2834,7 @@ function utility.funcs.update(player, record, delta, frame)
     end
     local weaponVisible = false
     if settings.WeaponIcon.Enabled and tool and not hideSecondary then
+        local now = type(frame.Now) == 'number' and frame.Now or tick()
         if not IconTable then
             FetchIcons()
         end
