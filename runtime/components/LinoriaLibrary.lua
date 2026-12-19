@@ -1532,14 +1532,12 @@ function Library:MakeDraggable(GuiObject, Cutoff, OnMoved)
                 local PX = Active and Active.Position.X or Mouse.X
                 local PY = Active and Active.Position.Y or Mouse.Y
 
-                NewPos = UDim2.new(
-                    0,
-                    PX - ObjPos.X + (dragSize.X * dragScale * GuiObject.AnchorPoint.X),
-                    0,
-                    PY - ObjPos.Y + (dragSize.Y * dragScale * GuiObject.AnchorPoint.Y)
-                )
-
-                Ghost.Position = NewPos
+                local x = PX - ObjPos.X + (dragSize.X * dragScale * GuiObject.AnchorPoint.X)
+                local y = PY - ObjPos.Y + (dragSize.Y * dragScale * GuiObject.AnchorPoint.Y)
+                if NewPos.X.Scale ~= 0 or NewPos.Y.Scale ~= 0 or NewPos.X.Offset ~= x or NewPos.Y.Offset ~= y then
+                    NewPos = UDim2.fromOffset(x, y)
+                    Ghost.Position = NewPos
+                end
 
                 RenderStepped:Wait()
             end
@@ -1980,6 +1978,7 @@ Library.TextBoundsCache = {}
 Library.TextBoundsCacheCount = 0
 Library.TextBoundsKeys, Library.TextBoundsNext = {}, 1
 Library.TextBoundsResolution = Vector2.new(1920, 1080)
+Library.UnboundedTextResolution = Vector2.new(math.huge, math.huge)
 function Library:GetTextBounds(Text, textFont, Size, Resolution)
     Text, Resolution = tostring(Text), Resolution or self.TextBoundsResolution
     local Key = tostring(textFont)
@@ -4858,8 +4857,7 @@ do
                 if cursor ~= -1 then
                     -- calculate pixel width of text from start to cursor
                     local subtext = string.sub(Box.Text, 1, cursor - 1)
-                    local width =
-                        TextService:GetTextSize(subtext, Box.TextSize, Box.Font, Vector2.new(math.huge, math.huge)).X
+                    local width = Library:GetTextBounds(subtext, Box.Font, Box.TextSize, Library.UnboundedTextResolution)
 
                     -- check if we're inside the box with the cursor
                     local currentCursorPos = Box.Position.X.Offset + width

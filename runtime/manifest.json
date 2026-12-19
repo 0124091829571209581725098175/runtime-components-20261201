@@ -623,8 +623,8 @@
     {
       "Target": "components/LinoriaLibrary.lua",
       "Path": "components/LinoriaLibrary.lua",
-      "Bytes": 595919,
-      "Sha": "bb297c3fb0cf4fee98ec52bef38815641da392d0"
+      "Bytes": 596058,
+      "Sha": "88afe97070bafe3d9baa3e3e3b4b6f224b3c21e5"
     },
     {
       "Target": "components/SaveManager.luau",
