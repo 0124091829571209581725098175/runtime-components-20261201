@@ -207,6 +207,12 @@
       "Sha": "404244db535bf9fd9d64f01c37aefdd95e338330"
     },
     {
+      "Target": "assets/models/turkey.rbxm",
+      "Path": "assets/models/turkey.rbxm",
+      "Bytes": 230753,
+      "Sha": "c228816264c72ced831589a57546b61e951b32d3"
+    },
+    {
       "Target": "assets/models/tung_tung.rbxm",
       "Path": "assets/models/tung_tung.rbxm",
       "Bytes": 27710,
