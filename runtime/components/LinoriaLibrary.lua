@@ -24,9 +24,10 @@ ProtectGui(ScreenGui)
 
 ScreenGui.Name = 'LinoriaLibrary'
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
+ScreenGui.DisplayOrder = 1
 
 for _, Old in next, CoreGui:GetChildren() do
-    if Old ~= ScreenGui and Old:IsA('ScreenGui') and Old.Name == 'LinoriaLibrary' then
+    if Old ~= ScreenGui and Old:IsA('ScreenGui') and (Old.Name == 'LinoriaLibrary' or Old.Name == 'LinoriaNotifications') then
         pcall(function()
             Old:Destroy()
         end)
@@ -4125,15 +4126,23 @@ end
 
         PickOuter.InputBegan:Connect(function(Input)
             if Library:IsClickInput(Input) and not Library:MouseIsOverOpenedFrame(PickOuter) then
+                if Picking or Library.Unloaded or Library.Unloading then return end
                 Picking = true
 
                 DisplayLabel.Text = ''
 
-                local Break
+                local Break, Event, Destroying
                 local Text = ''
+                local function finishPicking()
+                    Break = true
+                    Picking = false
+                    if Event then Event:Disconnect(); Event = nil end
+                    if Destroying then Destroying:Disconnect(); Destroying = nil end
+                end
+                Destroying = PickOuter.Destroying:Connect(finishPicking)
 
                 task.spawn(function()
-                    while not Break do
+                    while not Break and not Library.Unloaded and not Library.Unloading and PickOuter.Parent do
                         if Text == '...' then
                             Text = ''
                         end
@@ -4147,8 +4156,12 @@ end
 
                 task.wait(0.2)
 
-                local Event
-                Event = InputService.InputBegan:Connect(function(Input)
+                if Break or Library.Unloaded or Library.Unloading or not PickOuter.Parent then
+                    finishPicking()
+                    return
+                end
+                Event = Library:GiveSignal(InputService.InputBegan:Connect(function(Input)
+                    if Library.Unloaded or Library.Unloading then finishPicking(); return end
                     if Library.ConfirmBlocker then return end
                     local Key
 
@@ -4160,8 +4173,8 @@ end
                         Key = 'MB2'
                     end
 
-                    Break = true
-                    Picking = false
+                    if not Key then return end
+                    finishPicking()
 
                     DisplayLabel.Text = Key
                     KeyPicker.Value = Key
@@ -4171,8 +4184,7 @@ end
 
                     Library:AttemptSave(Idx, KeyPicker)
 
-                    Event:Disconnect()
-                end)
+                end))
             elseif
                 Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame(PickOuter)
             then
@@ -7594,13 +7606,36 @@ end
 
 -- < Create other UI elements >
 do
+    local notificationGui = Instance.new('ScreenGui')
+    ProtectGui(notificationGui)
+    notificationGui.Name = 'LinoriaNotifications'
+    notificationGui.ZIndexBehavior = Enum.ZIndexBehavior.Global
+    notificationGui.IgnoreGuiInset = ScreenGui.IgnoreGuiInset
+    notificationGui.DisplayOrder = ScreenGui.DisplayOrder - 1
+    notificationGui.ResetOnSpawn = false
+    notificationGui.Parent = ScreenGui.Parent
+    Library:GiveSignal(notificationGui.DescendantRemoving:Connect(function(object)
+        local hover = Library.HoverBindings[object]
+        if hover then
+            hover.EnterConnection:Disconnect()
+            hover.LeaveConnection:Disconnect()
+            Library.HoverBindings[object] = nil
+        end
+        if Library.FocusedTextBox == object then Library:SetControlFocus(nil) end
+        Library.ControlFocusBindings[object] = nil
+        Library.FocusedControls[object] = nil
+        if Library.RegistryMap[object] then Library:RemoveFromRegistry(object) end
+    end))
+    ScreenGui.Destroying:Connect(function()
+        notificationGui:Destroy()
+    end)
     Library.NotificationArea = Library:Create('Frame', {
         BackgroundTransparency = 1,
         AnchorPoint = Vector2.new(0.5, 1),
         Position = UDim2.new(0.5, 0, 1, -200),
         Size = UDim2.new(0, 300, 0, 200),
         ZIndex = 100,
-        Parent = ScreenGui,
+        Parent = notificationGui,
     })
 
     Library:ApplyScaleTo(Library.NotificationArea)
@@ -11671,7 +11706,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         local height = searchList and (control.ClassicListHeight or 120)
             or math.max(slider and 16 or 18, Library.UIFontSize + 4)
         row.Size =
-            UDim2.new(control.SliderPair and 0.5 or 1, control.SliderPair and -4 or 0, 0, captionHeight + height + 2)
+            UDim2.new(control.SliderPair and 0.5 or 1, control.SliderPair and -4 or 0, 0, captionHeight + height + (slider and 6 or 2))
         caption.Position, caption.Size, caption.TextSize =
             UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, captionHeight), Library.UIFontSize
         Library:FitText(caption, row.AbsoluteSize.X / scale, 8)
@@ -11679,7 +11714,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         field.Size = UDim2.new(1, 0, 0, height)
         if slider then
             caption.Visible = false
-            field.Position, field.Size = UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, height)
+            field.Position, field.Size = UDim2.fromOffset(0, 3), UDim2.new(1, 0, 0, height)
             if sync_entry then
                 sync_entry(true)
             end
