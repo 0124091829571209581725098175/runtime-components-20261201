@@ -61,7 +61,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 117
+Library.PhowgRevision = 118
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -7132,6 +7132,7 @@ Library.StreamerMode = 'Off'
 Library.StreamerNames = {}
 Library.UIFontName = 'Ubuntu'
 Library.UIFonts = {
+    'Monospace',
     'SourceSans',
     'JetBrains Mono Nerd',
     'RobotoMono',
@@ -7383,8 +7384,9 @@ end
 function Library:SetUIFont(Name)
     if self.Unloaded or self.Unloading then return end
     local nerd = Name == 'JetBrains Mono Nerd'
+    local mono = Name == 'Monospace'
     local valid, font = pcall(function()
-        return nerd and Enum.Font.RobotoMono or Enum.Font[Name]
+        return nerd and Enum.Font.RobotoMono or mono and Enum.Font.Code or Enum.Font[Name]
     end)
     if not valid or not font then
         return
