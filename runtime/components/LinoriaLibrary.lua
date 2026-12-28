@@ -61,7 +61,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 118
+Library.PhowgRevision = 117
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -4371,6 +4371,59 @@ end
         return self.Owner:AddSettingsBox(self, info)
     end
 
+    -- Mount a dropdown as a right-side addon on this control (toggle on the left,
+    -- dropdown on the right of it, on a single compact row).
+    function Funcs:AddDropdown(Idx, Info)
+        local Control = self
+        local Groupbox = Control.Owner
+        assert(Groupbox and Groupbox.Container, 'AddDropdown: this control has no owner groupbox.')
+
+        Info = table.clone(Info)
+        Info.Compact = true
+        local AddonWidth = Info.AddonWidth or 132
+        local AddonHeight = Info.AddonHeight or 18
+        Info.AddonWidth, Info.AddonHeight = nil, nil
+
+        local Container = Groupbox.Container
+        local existing = {}
+        for _, child in ipairs(Container:GetChildren()) do
+            existing[child] = true
+        end
+
+        -- Build a plain dropdown without the workspace label/field row wrapper, so
+        -- only its field exists to lift into the addon slot.
+        local prevWorkspace = Library.WorkspaceEnabled
+        Library.WorkspaceEnabled = false
+        local Dropdown = Groupbox:AddDropdown(Idx, Info)
+        Library.WorkspaceEnabled = prevWorkspace
+
+        local Field = Dropdown.DropdownOuter
+        for _, child in ipairs(Container:GetChildren()) do
+            if not existing[child] and child ~= Field then
+                child:Destroy()
+            end
+        end
+
+        if Control.EnsureAddonLayout then
+            Control:EnsureAddonLayout()
+        end
+        Field.Parent = Control.TextLabel
+        Field.AnchorPoint = Vector2.zero
+        Field.Position = UDim2.fromOffset(0, 0)
+        Field.Size = UDim2.fromOffset(AddonWidth, AddonHeight)
+        Field.LayoutOrder = 5
+
+        if Control.ToggleOuter then
+            Control.ToggleOuter.Size = UDim2.new(1, -4, 0, math.max(16, AddonHeight + 2))
+        end
+        if Groupbox.Resize then
+            Groupbox:Resize()
+        end
+
+        Dropdown.AddonHost = Control
+        return Dropdown
+    end
+
     BaseAddons.__index = Funcs
 end
 
@@ -5210,6 +5263,7 @@ do
         Toggle.VisualTextLabel = ToggleText
         Toggle.Container = Container
         Toggle.Owner = Groupbox
+        Toggle.ToggleOuter = ToggleOuter
         setmetatable(Toggle, BaseAddons)
 
         Toggles[Idx] = Toggle
@@ -5726,6 +5780,7 @@ do
             ZIndex = 5,
             Parent = Container,
         })
+        Dropdown.DropdownOuter, Dropdown.Groupbox = DropdownOuter, Groupbox
 
         Library:AddToRegistry(DropdownOuter, {
             BorderColor3 = 'Black',
@@ -6327,6 +6382,11 @@ do
         end
         Options[Idx] = Dropdown
         Library:RegisterControl(Idx, Dropdown, Groupbox, Info.Text, DropdownOuter)
+
+        -- Pair a second dropdown beside this one (two half-width dropdowns on one row).
+        function Dropdown:AddDropdown(Idx2, Info2)
+            return Library:PairSliderRows(Dropdown, Groupbox:AddDropdown(Idx2, Info2))
+        end
 
         return Dropdown
     end
@@ -7132,7 +7192,6 @@ Library.StreamerMode = 'Off'
 Library.StreamerNames = {}
 Library.UIFontName = 'Ubuntu'
 Library.UIFonts = {
-    'Monospace',
     'SourceSans',
     'JetBrains Mono Nerd',
     'RobotoMono',
@@ -7384,9 +7443,8 @@ end
 function Library:SetUIFont(Name)
     if self.Unloaded or self.Unloading then return end
     local nerd = Name == 'JetBrains Mono Nerd'
-    local mono = Name == 'Monospace'
     local valid, font = pcall(function()
-        return nerd and Enum.Font.RobotoMono or mono and Enum.Font.Code or Enum.Font[Name]
+        return nerd and Enum.Font.RobotoMono or Enum.Font[Name]
     end)
     if not valid or not font then
         return
