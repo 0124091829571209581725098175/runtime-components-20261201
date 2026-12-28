@@ -61,7 +61,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 122
+Library.PhowgRevision = 123
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -1066,6 +1066,13 @@ end
 function Library:StopSliderDrag(save)
     local drag = self.ActiveSliderDrag
     self.ActiveSliderDrag = nil
+    if drag and drag.Pending ~= nil and not self.Unloaded then
+        if save and drag.Pending ~= drag.Control.Value then
+            drag.Control:SetValue(drag.Pending)
+        else
+            drag.Control:Display()
+        end
+    end
     if drag and save and drag.Changed then
         self:AttemptSave(drag.Control.ControlIndex, drag.Control)
     end
@@ -1103,6 +1110,17 @@ function Library:UpdateSliderDrag(input)
         if type(step) == 'number' and step > 0 then
             value = math.clamp(math.round(value / step) * step, drag.Control.Min, drag.Control.Max)
         end
+    end
+    if drag.Control.ApplyOnRelease then
+        -- Only the shown number follows the mouse. StopSliderDrag applies it.
+        local control, current = drag.Control, drag.Control.Value
+        if value ~= (drag.Pending == nil and current or drag.Pending) then
+            drag.Changed, drag.Pending = true, value
+            control.Value = value
+            control:Display()
+            control.Value = current
+        end
+        return
     end
     if value ~= drag.Control.Value then
         drag.Changed = true
@@ -5362,6 +5380,7 @@ do
             Step = type(Info.Step) == 'number' and Info.Step > 0 and Info.Step
                 or (Info.Max - Info.Min >= 10 and 1 or 10 ^ -math.clamp(Info.Rounding, 0, 10)),
             DragStep = type(Info.DragStep) == 'number' and Info.DragStep > 0 and Info.DragStep or nil,
+            ApplyOnRelease = Info.ApplyOnRelease == true,
             Suffix = Info.Suffix or '',
             Text = Info.Text,
             MaxSize = 232,
@@ -5552,6 +5571,7 @@ do
                 Step = type(Info.Step) == 'number' and Info.Step > 0 and Info.Step
                     or (Info.Max - Info.Min >= 10 and 1 or 10 ^ -math.clamp(Info.Rounding, 0, 10)),
                 DragStep = type(Info.DragStep) == 'number' and Info.DragStep > 0 and Info.DragStep or nil,
+                ApplyOnRelease = Info.ApplyOnRelease == true,
                 Suffix = Info.Suffix or '',
                 Text = Info.Text,
                 MaxSize = 116,
@@ -12412,15 +12432,24 @@ function Library:BindWindowMovement(window, header, resizeButton, fit)
     local action, connection
     local update
     local function stop(commit)
-        local Moved = commit and action ~= nil and not action.Resize
         if commit and action then
             update()
         end
+        local finished = action
+        local Moved = commit and finished ~= nil and finished.Target ~= nil
         action = nil
         self.WindowInteracting = false
         if connection then
             connection:Disconnect()
             connection = nil
+        end
+        if finished and finished.Outline then
+            self:DestroyNeonBorder(finished.Border)
+            finished.Outline:Destroy()
+            if outer.Parent and not self.Unloaded then
+                if Moved then outer.Position = finished.Target end
+                outer.Visible = self.MainVisible == true
+            end
         end
         if Moved and outer.Parent then
             if window.OnMoved then
@@ -12442,6 +12471,16 @@ function Library:BindWindowMovement(window, header, resizeButton, fit)
             stop(false)
             return
         end
+        -- The window is hidden while it moves, so do not rely on InputEnded alone.
+        local held = action.Input
+        if not action.Ended and (held.UserInputType == Enum.UserInputType.Touch
+                and held.UserInputState == Enum.UserInputState.End
+            or held.UserInputType ~= Enum.UserInputType.Touch
+                and not InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)) then
+            action.Ended = true
+            stop(true)
+            return
+        end
         if not action.Dirty then
             return
         end
@@ -12454,6 +12493,24 @@ function Library:BindWindowMovement(window, header, resizeButton, fit)
             if window.DockBottomRight then window.PreferredSize = outer.Size end
             fit()
         else
+            if not action.Outline then
+                if math.abs(delta.X) + math.abs(delta.Y) <= 4 then
+                    return
+                end
+                self:ClosePopups()
+                self:HideTooltip()
+                action.Outline = self:Create('Frame', {
+                    Name = 'WindowDragOutline',
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    Size = UDim2.fromOffset(outer.AbsoluteSize.X, outer.AbsoluteSize.Y),
+                    Position = outer.Position,
+                    ZIndex = 1000,
+                    Parent = ScreenGui,
+                })
+                action.Border = self:CreateNeonBorder(action.Outline, 1001)
+                outer.Visible = false
+            end
             local screen = ScreenGui.AbsoluteSize
             local scale = math.max(window.ScaleObject.Scale, 0.01)
             local x = action.Position.X.Scale * screen.X + action.Position.X.Offset + delta.X
@@ -12462,8 +12519,8 @@ function Library:BindWindowMovement(window, header, resizeButton, fit)
                 math.clamp(x, 8, math.max(8, screen.X - outer.Size.X.Offset * scale - 8)),
                 math.clamp(y, 8, math.max(8, screen.Y - outer.Size.Y.Offset * scale - 8))
             )
-            if outer.Position ~= position then
-                outer.Position = position
+            if action.Target ~= position then
+                action.Target, action.Outline.Position = position, position
             end
         end
     end
@@ -12502,11 +12559,15 @@ function Library:BindWindowMovement(window, header, resizeButton, fit)
         action.Latest, action.Dirty = input.Position, true
     end))
     self:GiveSignal(InputService.InputEnded:Connect(function(input)
-        if action and input == action.Input then
+        if action and (input == action.Input
+            or input.UserInputType == Enum.UserInputType.MouseButton1
+                and action.Input.UserInputType == Enum.UserInputType.MouseButton1) then
+            action.Ended = true
             stop(true)
         end
     end))
     self:GiveSignal(InputService.WindowFocusReleased:Connect(function()
+        if action then action.Ended = true end
         stop(true)
     end))
 end
