@@ -61,7 +61,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 117
+Library.PhowgRevision = 119
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -1195,7 +1195,7 @@ function Library:PairSliderRows(first, second)
         LayoutOrder = left.LayoutOrder,
         ZIndex = left.ZIndex,
     })
-    pair:SetAttribute('SortClass', 'slider')
+    pair:SetAttribute('SortClass', first.Type == 'Slider' and 'slider' or 'other')
     first.SliderPair, second.SliderPair = pair, pair
     left.Parent, right.Parent = pair, pair
     left.Position, right.Position = UDim2.fromOffset(0, 0), UDim2.new(0.5, 4, 0, 0)
@@ -1350,7 +1350,7 @@ function Library:StyleSlider(Outer, Inner, Fill)
         Position = UDim2.fromScale(1, 0.5),
         Size = Library.ClassicEnabled and UDim2.fromOffset(0, 0) or UDim2.fromOffset(3, 9),
         BackgroundColor3 = Library.FontColor,
-        BorderSizePixel = Library.ClassicEnabled and 1 or 0,
+        BorderSizePixel = 0,
         BorderColor3 = Library.Black,
         ZIndex = Fill.ZIndex + 1,
         Parent = Fill,
@@ -4381,8 +4381,7 @@ end
         Info = table.clone(Info)
         Info.Compact = true
         local AddonWidth = Info.AddonWidth or 132
-        local AddonHeight = Info.AddonHeight or 18
-        Info.AddonWidth, Info.AddonHeight = nil, nil
+        Info.AddonWidth = nil
 
         local Container = Groupbox.Container
         local existing = {}
@@ -4394,8 +4393,9 @@ end
         -- only its field exists to lift into the addon slot.
         local prevWorkspace = Library.WorkspaceEnabled
         Library.WorkspaceEnabled = false
-        local Dropdown = Groupbox:AddDropdown(Idx, Info)
+        local ok, Dropdown = pcall(Groupbox.AddDropdown, Groupbox, Idx, Info)
         Library.WorkspaceEnabled = prevWorkspace
+        if not ok then error(Dropdown, 2) end
 
         local Field = Dropdown.DropdownOuter
         for _, child in ipairs(Container:GetChildren()) do
@@ -4407,18 +4407,23 @@ end
         if Control.EnsureAddonLayout then
             Control:EnsureAddonLayout()
         end
+        Control.TextLabel.ClipsDescendants = false
         Field.Parent = Control.TextLabel
-        Field.AnchorPoint = Vector2.zero
-        Field.Position = UDim2.fromOffset(0, 0)
-        Field.Size = UDim2.fromOffset(AddonWidth, AddonHeight)
         Field.LayoutOrder = 5
 
-        if Control.ToggleOuter then
-            Control.ToggleOuter.Size = UDim2.new(1, -4, 0, math.max(16, AddonHeight + 2))
+        local function reflow()
+            local height = math.max(16, Library.UIFontSize + 3)
+            Field.Size = UDim2.fromOffset(AddonWidth, height)
+            if Control.ToggleOuter then
+                Control.ToggleOuter.Size = UDim2.new(1, -4, 0, height + 4)
+            end
+            if Groupbox.Resize then
+                Groupbox:Resize()
+            end
         end
-        if Groupbox.Resize then
-            Groupbox:Resize()
-        end
+        Library.WorkspaceRows = Library.WorkspaceRows or setmetatable({}, { __mode = 'k' })
+        Library.WorkspaceRows[Field] = reflow
+        reflow()
 
         Dropdown.AddonHost = Control
         return Dropdown
@@ -5007,7 +5012,8 @@ do
             BackgroundColor3 = Library.MainColor,
             BorderColor3 = Library.OutlineColor,
             BorderMode = Enum.BorderMode.Inset,
-            Position = UDim2.fromOffset(0, 3),
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.fromScale(0, 0.5),
             Size = UDim2.fromOffset(10, 10),
             ZIndex = 6,
             Parent = ToggleOuter,
@@ -7058,7 +7064,6 @@ do
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, 0),
             Visible = false,
-            ClipsDescendants = true,
             Parent = Groupbox.Container,
         })
         local Frame = Library:Create('Frame', {
@@ -7072,43 +7077,22 @@ do
             Parent = Frame,
         })
         function Depbox:Resize(immediate)
-            local height = Layout.AbsoluteContentSize.Y / math.max(Library.UIScale or 1, 0.01)
+            local height = 0
+            for _, child in ipairs(Frame:GetChildren()) do
+                if child:IsA('GuiObject') and child.Visible then
+                    height = height + child.Size.Y.Offset
+                end
+            end
             Frame.Size = UDim2.new(1, 0, 0, height)
-            local target = self.Expanded and height or 0
-            if self.TargetHeight == target and not immediate then
+            local expanded = self.Expanded == true
+            local target = expanded and height or 0
+            if self.TargetHeight == target and Holder.Visible == expanded and not immediate then
                 return
             end
             self.TargetHeight = target
-            self.Revision = (self.Revision or 0) + 1
-            local revision = self.Revision
-            if self.Tween then
-                self.Tween:Cancel()
-                self.Tween = nil
-            end
-            local visible = Holder.Visible and Library.MainVisible and Library.ControlsReady ~= false
-            local animate = not immediate and not Library.ReducedMotion and visible and not Library.ConfigLoading
-            if not animate or Holder.Size.Y.Offset == target then
-                Holder.Size = UDim2.new(1, 0, 0, target)
-                Holder.Visible = self.Expanded
-                Groupbox:Resize()
-                return
-            end
-            local delay = self.Expanded and math.min(0.04, (self.DependencyDepth - 1) * 0.018) or 0
-            local animation = TweenService:Create(
-                Holder,
-                TweenInfo.new(0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.Out, 0, false, delay),
-                { Size = UDim2.new(1, 0, 0, target) }
-            )
-            self.Tween = animation
-            animation.Completed:Once(function()
-                if self.Revision ~= revision or Library.Unloaded then
-                    return
-                end
-                self.Tween = nil
-                Holder.Visible = self.Expanded
-                Groupbox:Resize()
-            end)
-            animation:Play()
+            Holder.Size = UDim2.new(1, 0, 0, target)
+            Holder.Visible = expanded
+            Groupbox:Resize()
         end
         Library:GiveSignal(Layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
             Depbox:Resize()
@@ -7145,9 +7129,6 @@ do
                 end
             end
             self.Expanded = expanded
-            if expanded then
-                Holder.Visible = true
-            end
             self:Resize(immediate)
         end
         function Depbox:SetupDependencies(dependencies)
@@ -7192,6 +7173,7 @@ Library.StreamerMode = 'Off'
 Library.StreamerNames = {}
 Library.UIFontName = 'Ubuntu'
 Library.UIFonts = {
+    'Monospace',
     'SourceSans',
     'JetBrains Mono Nerd',
     'RobotoMono',
@@ -7443,8 +7425,9 @@ end
 function Library:SetUIFont(Name)
     if self.Unloaded or self.Unloading then return end
     local nerd = Name == 'JetBrains Mono Nerd'
+    local mono = Name == 'Monospace'
     local valid, font = pcall(function()
-        return nerd and Enum.Font.RobotoMono or Enum.Font[Name]
+        return nerd and Enum.Font.RobotoMono or mono and Enum.Font.Code or Enum.Font[Name]
     end)
     if not valid or not font then
         return
