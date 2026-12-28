@@ -4,14 +4,13 @@ if type(previous) == 'table' and type(previous._Cleanup) == 'function' then
 end
 local ESP: { [string]: any } = {
     Backend = 'Unnamed',
-    StartupRevision = 36,
+    StartupRevision = 37,
     PhowgBarHookRevision = 1,
     SupportsSpatialBarGradient = true,
     NativeBarGradients = true,
     CrewNames = {},
     CrewIds = {},
     CrewIcons = {},
-    CrewCounts = {},
 }
 ESP.PhowgBarHookRevision = 1
 ESP.NativeLabelSpacing = true
@@ -332,22 +331,20 @@ ESP.Settings = {
     Crew = {
         Enabled = false,
         Color = Color3.fromRGB(255, 255, 255),
-        Count = false,
     },
     DistanceLimit = {
         Enabled = false,
         MaxDistance = 1000,
     },
     Misc = {
-        FontName = 'Ubuntu',
         LabelGap = 1,
         Glow = false,
         Offset = Vector3.new(0, 0.5, 0),
         BarOffset = Vector2.new(0, 1),
         ZeroSize = Vector2.zero,
-        MainFont = (identifyexecutor and identifyexecutor() == 'Wave') and 1 or 2,
+        MainFont = 3,
         MainSize = 12,
-        SmallFont = (identifyexecutor and identifyexecutor() == 'Wave') and 1 or 2,
+        SmallFont = 3,
         SmallSize = (identifyexecutor and identifyexecutor() == 'Wave') and 12 or 10,
     },
 }
@@ -406,7 +403,7 @@ local function materializedDrawing(kind, owner, record)
     local stroke
     if kind == 'Text' then
         item.Font, item.TextSize, item.TextColor3, item.TextStrokeColor3, item.TextStrokeTransparency =
-            Enum.Font.Ubuntu, 13, white, black, 0
+            Enum.Font.Code, 13, white, black, 0
         item.Size, item.TextXAlignment, item.TextYAlignment =
             UDim2.fromOffset(200, 18), Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
     elseif kind == 'Square' then
@@ -919,7 +916,6 @@ function utility.funcs.render(player, record)
         'WantedText',
         'ForceFieldText',
         'CrewText',
-        'CrewCount',
         'AccuracyText',
         'CountryText',
         'MoneyText',
@@ -2073,19 +2069,7 @@ local function effects(player, record, protected, color, limited)
 
 end
 local labelStates = setmetatable({}, { __mode = 'k' })
-local fontAliases, fontCache = { Monospace = 'Code', ['JetBrains Mono Nerd'] = 'RobotoMono' }, {}
-local function resolveFont(name)
-    local font = fontCache[name]
-    if not font then
-        local ok, found = pcall(function()
-            return Enum.Font[fontAliases[name] or name]
-        end)
-        font = ok and found or Enum.Font.Ubuntu
-        fontCache[name] = font
-    end
-    return font
-end
--- Styled unicode letters are missing from the ESP fonts and would be drawn in a fallback font.
+-- Styled unicode letters are missing from the ESP font and would be drawn in a fallback font.
 local plainLetters, plainCache = {}, {}
 local function plainRange(first, last, base)
     for code = first, last do
@@ -2153,10 +2137,6 @@ local function label(draw, shown, text, position, color, size)
         end
         if state.Size ~= size then
             draw.Size, state.Size = size, size
-        end
-        local fontName = ESP.Settings.Misc.FontName or 'Ubuntu'
-        if state.FontName ~= fontName then
-            draw.Font, state.FontName = resolveFont(fontName), fontName
         end
         draw.Glow = ESP.Settings.Misc.Glow == true
     end
@@ -2476,7 +2456,7 @@ function ESP:RenderBoxStyle(record, position, size, color, opacity, hideEffects,
 end
 local pickerTransparency = {
     Name = 'player_esp_name_color', Distance = 'distance_esp_color', ToolText = 'player_esp_tool_color',
-    CrewText = 'player_esp_crew_color', CrewCount = 'player_esp_crew_color',
+    CrewText = 'player_esp_crew_color',
     HealthText = 'player_esp_health_text_color', WantedText = 'player_esp_wanted_color',
     ForceFieldText = 'player_esp_forcefield_color', AccuracyText = 'player_esp_accuracy_color',
     CountryText = 'player_esp_country_color', MoneyText = 'player_esp_money_color',
@@ -2946,22 +2926,6 @@ function utility.funcs.update(player, record, delta, frame)
         draws.CrewText.Visible = false
     end
     local crewId = ESP.CrewIds[player]
-    if crewOn and settings.Crew.Count then
-        local count = ESP.CrewCounts[crewId] or 0
-        if record.CrewCountValue ~= count then
-            record.CrewCountValue, record.CrewCountText = count, '[' .. tostring(count) .. ']'
-        end
-        label(
-            draws.CrewCount,
-            true,
-            record.CrewCountText,
-            position + Vector2.new(size.X + labelPadding, crewY),
-            color or settings.Crew.Color,
-            mainSize
-        )
-    else
-        draws.CrewCount.Visible = false
-    end
     local icon = crewId and ESP.CrewIcons[crewId]
     local crewIconVisible = crewOn and type(icon) == 'string' and icon ~= ''
     if crewIconVisible then
