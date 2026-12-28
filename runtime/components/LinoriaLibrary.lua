@@ -61,7 +61,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 121
+Library.PhowgRevision = 122
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -77,6 +77,14 @@ Library.ChromaConn = nil
 Library.Groupboxes = {}
 Library.PlayerTabCreated = false
 Library.PlayerRows = {}
+function Library:GetDropdownFallback(Dropdown)
+    local Default = Dropdown.Fallback
+    if Dropdown.Multi or Default == nil then
+        return nil
+    end
+    return table.find(Dropdown.Values, Default) and Default or Dropdown.Values[1]
+end
+
 function Library:EnsureChromaConnection()
     if Library.ChromaConn then
         return
@@ -5770,6 +5778,8 @@ do
 
     function Funcs:AddDropdown(Idx, Info)
         Info = table.clone(Info)
+        -- A named default is what a single choice returns to when nothing is selected. AllowNull keeps it blank.
+        local Fallback = not Info.AllowNull and not Info.SpecialType and type(Info.Default) == 'string' and Info.Default or nil
         Info.Default = nil
         Info.AllowNull = true
         Info.Tooltip = Library:ResolveControlTooltip(Idx, Info, self)
@@ -5796,6 +5806,7 @@ do
             Value = Info.Multi and {} or nil,
             Multi = Info.Multi,
             Type = 'Dropdown',
+            Fallback = Fallback,
             SpecialType = Info.SpecialType, -- can be either 'Player' or 'Team'
             Callback = Info.Callback or function(Value) end,
         }
@@ -6217,7 +6228,7 @@ do
                             if Selected then
                                 Dropdown.Value = Value
                             else
-                                Dropdown.Value = nil
+                                Dropdown.Value = Library:GetDropdownFallback(Dropdown)
                             end
                         end
 
@@ -6349,7 +6360,7 @@ do
                 Dropdown.Value = nTable
             else
                 if (not Val) or (type(Val) == 'table' and next(Val) == nil) then
-                    Dropdown.Value = nil
+                    Dropdown.Value = Library:GetDropdownFallback(Dropdown)
                 elseif type(Val) == 'string' and table.find(Dropdown.Values, Val) then
                     Dropdown.Value = Val
                 elseif type(Val) == 'table' then
@@ -6390,6 +6401,11 @@ do
         Library:UpdateDependencyBoxes(Dropdown)
 
         local Defaults = {}
+        if not Info.Multi and Dropdown.Value == nil and Dropdown.Fallback then
+            Dropdown.Value = Library:GetDropdownFallback(Dropdown)
+            Dropdown:Display()
+            Library:UpdateDependencyBoxes(Dropdown)
+        end
 
         if type(Info.Default) == 'string' then
             local DefaultIndex = table.find(Dropdown.Values, Info.Default)
@@ -6445,6 +6461,8 @@ do
 
     function Funcs:AddSearchDropdown(Idx, Info)
         Info = table.clone(Info)
+        -- A named default is what a single choice returns to when nothing is selected. AllowNull keeps it blank.
+        local Fallback = not Info.AllowNull and not Info.SpecialType and type(Info.Default) == 'string' and Info.Default or nil
         Info.Default = nil
         Info.AllowNull = true
         if Info.SpecialType == 'Player' then
@@ -6476,6 +6494,7 @@ do
             Value = Info.Multi and {} or nil,
             Multi = Info.Multi,
             Type = 'Dropdown',
+            Fallback = Fallback,
             SpecialType = Info.SpecialType,
             Callback = Info.Callback or function(Value) end,
             Filtered = {},
@@ -6851,7 +6870,7 @@ do
                             if Selected then
                                 Dropdown.Value = Value
                             else
-                                Dropdown.Value = nil
+                                Dropdown.Value = Library:GetDropdownFallback(Dropdown)
                             end
                         end
 
@@ -7006,7 +7025,7 @@ do
                 Dropdown.Value = nTable
             else
                 if (not Val) or (type(Val) == 'table' and next(Val) == nil) then
-                    Dropdown.Value = nil
+                    Dropdown.Value = Library:GetDropdownFallback(Dropdown)
                 elseif type(Val) == 'string' and table.find(Dropdown.Values, Val) then
                     Dropdown.Value = Val
                 elseif type(Val) == 'table' then
@@ -7039,6 +7058,11 @@ do
         Dropdown:BuildList()
 
         local Defaults = {}
+        if not Info.Multi and Dropdown.Value == nil and Dropdown.Fallback then
+            Dropdown.Value = Library:GetDropdownFallback(Dropdown)
+            Dropdown:Display()
+            Library:UpdateDependencyBoxes(Dropdown)
+        end
 
         if type(Info.Default) == 'string' then
             local DefaultIndex = table.find(Dropdown.Values, Info.Default)
