@@ -4,7 +4,7 @@ if type(previous) == 'table' and type(previous._Cleanup) == 'function' then
 end
 local ESP: { [string]: any } = {
     Backend = 'Unnamed',
-    StartupRevision = 35,
+    StartupRevision = 36,
     PhowgBarHookRevision = 1,
     SupportsSpatialBarGradient = true,
     NativeBarGradients = true,
@@ -1969,11 +1969,20 @@ local function effects(player, record, protected, color, limited)
         local option = options and options[name]
         return math.clamp(tonumber(option and option.Transparency) or 0, 0, 1)
     end
-    local transform = record.ClientCFrame and record.ClientCFrame * root.CFrame:Inverse()
-    if settings.Chams.Enabled and not limited then
+    local client = record.ClientCFrame
+    local rendered = root.CFrame
+    local displaced = client ~= nil and client ~= rendered
+        and ((client.Position - rendered.Position).Magnitude > 0.05
+            or client.LookVector:Dot(rendered.LookVector) < 0.999
+            or client.UpVector:Dot(rendered.UpVector) < 0.999)
+    local transform = displaced and client * rendered:Inverse()
+    local chams = settings.Chams.Enabled and not limited
+    local chamsTransparency = 1 - (1 - settings.Chams.Transparency) * (1 - pickerAlpha('player_esp_chams_color'))
+    -- A Highlight follows the real mesh but cannot be moved, so boxes only cover a displaced self preview.
+    if chams and displaced then
         record.ChamsVisible = true
         for part in pairs(record.Parts) do
-            if part.Parent and part.Name ~= 'HumanoidRootPart' then
+            if part.Parent and part.Name ~= 'HumanoidRootPart' and part.Transparency < 1 then
                 local adornment = record.Chams[part]
                 if not adornment then
                     adornment = Instance.new('BoxHandleAdornment')
@@ -1987,8 +1996,7 @@ local function effects(player, record, protected, color, limited)
                     record.ChamStates[part] = state
                 end
                 local partSize, offset, tint, transparency =
-                    part.Size, settings.Chams.Offset, color or settings.Chams.Color, settings.Chams.Transparency
-                transparency = 1 - (1 - transparency) * (1 - pickerAlpha('player_esp_chams_color'))
+                    part.Size, settings.Chams.Offset, color or settings.Chams.Color, chamsTransparency
                 if state.Size ~= partSize or state.Offset ~= offset then
                     adornment.Size = partSize + offset
                     state.Size, state.Offset = partSize, offset
@@ -2022,11 +2030,8 @@ local function effects(player, record, protected, color, limited)
         record.ChamsVisible = false
     end
     local shield = protected and settings.ForceField.Enabled
-    if
-        (settings.Highlight.Enabled or shield)
-        and not limited
-        and (not record.ClientCFrame or record.ClientCFrame == root.CFrame)
-    then
+    local outlined = shield or settings.Highlight.Enabled
+    if (chams or outlined and not limited) and not displaced then
         if not record.Highlight then
             record.Highlight = Instance.new('Highlight')
             record.Highlight.Adornee, record.Highlight.Parent = record.Character, record.Character
@@ -2035,12 +2040,15 @@ local function effects(player, record, protected, color, limited)
         local highlight, state = record.Highlight, record.HighlightState
         local fill = shield and settings.ForceField.Color or color or settings.Highlight.FillColor
         local outline = shield and settings.ForceField.Color or color or settings.Highlight.OutlineColor
-        local depth = shield and Enum.HighlightDepthMode.AlwaysOnTop or settings.Highlight.DepthMode
+        local depth = (shield or chams) and Enum.HighlightDepthMode.AlwaysOnTop or settings.Highlight.DepthMode
         local fillTransparency = shield and settings.ForceField.FillTransparency or settings.Highlight.FillTransparency
         local outlineTransparency = shield and settings.ForceField.OutlineTransparency or settings.Highlight.OutlineTransparency
         local alpha = pickerAlpha(shield and 'player_esp_forcefield_color' or 'player_esp_highlight_color')
         fillTransparency = 1 - (1 - fillTransparency) * (1 - alpha)
-        outlineTransparency = 1 - (1 - outlineTransparency) * (1 - alpha)
+        outlineTransparency = outlined and 1 - (1 - outlineTransparency) * (1 - alpha) or 1
+        if chams then
+            fill, fillTransparency = color or settings.Chams.Color, chamsTransparency
+        end
         if not state.Enabled then
             highlight.Enabled, state.Enabled = true, true
         end
@@ -2065,6 +2073,68 @@ local function effects(player, record, protected, color, limited)
 
 end
 local labelStates = setmetatable({}, { __mode = 'k' })
+local fontAliases, fontCache = { Monospace = 'Code', ['JetBrains Mono Nerd'] = 'RobotoMono' }, {}
+local function resolveFont(name)
+    local font = fontCache[name]
+    if not font then
+        local ok, found = pcall(function()
+            return Enum.Font[fontAliases[name] or name]
+        end)
+        font = ok and found or Enum.Font.Ubuntu
+        fontCache[name] = font
+    end
+    return font
+end
+-- Styled unicode letters are missing from the ESP fonts and would be drawn in a fallback font.
+local plainLetters, plainCache = {}, {}
+local function plainRange(first, last, base)
+    for code = first, last do
+        plainLetters[code] = string.char(base + code - first)
+    end
+end
+for first = 0x1D400, 0x1D66C + 26, 52 do
+    plainRange(first, first + 25, 65)
+    plainRange(first + 26, first + 51, 97)
+end
+for first = 0x1D7CE, 0x1D7F6, 10 do
+    plainRange(first, first + 9, 48)
+end
+plainRange(0xFF01, 0xFF5E, 33)
+plainRange(0x24B6, 0x24CF, 65)
+plainRange(0x24D0, 0x24E9, 97)
+plainRange(0x1F130, 0x1F149, 65)
+plainRange(0x1F150, 0x1F169, 65)
+plainRange(0x1F170, 0x1F189, 65)
+for letter, codes in pairs({
+    A = { 0x1D00 }, B = { 0x0299, 0x212C }, C = { 0x1D04, 0x2102, 0x212D }, D = { 0x1D05 }, E = { 0x1D07, 0x2130 },
+    F = { 0xA730, 0x2131 }, G = { 0x0262 }, H = { 0x029C, 0x210B, 0x210C, 0x210D }, I = { 0x026A, 0x2110, 0x2111 },
+    J = { 0x1D0A }, K = { 0x1D0B }, L = { 0x029F, 0x2112 }, M = { 0x1D0D, 0x2133 }, N = { 0x0274, 0x2115 },
+    O = { 0x1D0F }, P = { 0x1D18, 0x2119 }, Q = { 0xA7AF, 0x211A }, R = { 0x0280, 0x211B, 0x211C, 0x211D },
+    S = { 0xA731 }, T = { 0x1D1B }, U = { 0x1D1C }, V = { 0x1D20 }, W = { 0x1D21 }, Y = { 0x028F },
+    Z = { 0x1D22, 0x2124, 0x2128 }, e = { 0x212F }, g = { 0x210A }, h = { 0x210E }, o = { 0x2134 },
+    ['"'] = { 0x201C, 0x201D, 0x201E, 0x201F }, ["'"] = { 0x2018, 0x2019, 0x201A, 0x201B },
+    ['-'] = { 0x2010, 0x2011, 0x2012, 0x2013, 0x2014 }, [' '] = { 0x00A0, 0x2002, 0x2003, 0x2009, 0x3000 },
+}) do
+    for _, code in ipairs(codes) do
+        plainLetters[code] = letter
+    end
+end
+local function plainText(text)
+    local cached = plainCache[text]
+    if cached then
+        return cached
+    end
+    local result = text
+    if text:find('[\128-\255]') and utf8.len(text) then
+        local parts = {}
+        for _, code in utf8.codes(text) do
+            parts[#parts + 1] = plainLetters[code] or utf8.char(code)
+        end
+        result = table.concat(parts)
+    end
+    plainCache[text] = result
+    return result
+end
 local function label(draw, shown, text, position, color, size)
     local state = labelStates[draw]
     if not state then
@@ -2086,12 +2156,7 @@ local function label(draw, shown, text, position, color, size)
         end
         local fontName = ESP.Settings.Misc.FontName or 'Ubuntu'
         if state.FontName ~= fontName then
-            local ok, font = pcall(function()
-                return Enum.Font[fontName]
-            end)
-            if ok and font then
-                draw.Font, state.FontName = font, fontName
-            end
+            draw.Font, state.FontName = resolveFont(fontName), fontName
         end
         draw.Glow = ESP.Settings.Misc.Glow == true
     end
@@ -2641,6 +2706,9 @@ function utility.funcs.update(player, record, delta, frame)
         utility.funcs.clear_esp(player, record)
         return
     end
+    -- Whole pixels keep the one pixel box and bar outlines sharp and even.
+    position = Vector2.new(floor(position.X + 0.5), floor(position.Y + 0.5))
+    size = Vector2.new(math.max(1, floor(size.X + 0.5)), math.max(1, floor(size.Y + 0.5)))
     profileStage(frame, 'ProjectionMs', projectionStarted)
     local effectsStarted = frame.Profile and clock() or nil
     if settings.Inventory.Enabled and not hideSecondary then updateInventory(record) end
@@ -2734,7 +2802,7 @@ function utility.funcs.update(player, record, delta, frame)
         local crewHeight = settings.Crew.Enabled
                 and type(ESP.CrewNames[player]) == 'string'
                 and ESP.CrewNames[player] ~= ''
-                and smallSize + 3 * labelScale
+                and mainSize + 3
             or 0
         label(
             draws.InventoryText,
@@ -2861,18 +2929,18 @@ function utility.funcs.update(player, record, delta, frame)
     draws.WeaponIcon.Visible = weaponVisible
     local crew = ESP.CrewNames[player]
     local crewOn = settings.Crew.Enabled and not hideSecondary and type(crew) == 'string' and crew ~= ''
-    local crewY = -labelPadding - topSpace - smallSize
+    local crewY = -mainSize - 4 - topSpace
     if settings.Name.Enabled or flagged then
-        crewY -= mainSize + 3
+        crewY -= mainSize + 2
     end
     if crewOn then
         label(
             draws.CrewText,
             true,
-            crew,
+            plainText(crew),
             position + Vector2.new(size.X / 2, crewY),
             color or settings.Crew.Color,
-            smallSize
+            mainSize
         )
     else
         draws.CrewText.Visible = false
@@ -2889,7 +2957,7 @@ function utility.funcs.update(player, record, delta, frame)
             record.CrewCountText,
             position + Vector2.new(size.X + labelPadding, crewY),
             color or settings.Crew.Color,
-            smallSize
+            mainSize
         )
     else
         draws.CrewCount.Visible = false
