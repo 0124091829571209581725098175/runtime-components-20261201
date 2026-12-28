@@ -61,7 +61,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 120
+Library.PhowgRevision = 121
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -1224,7 +1224,6 @@ function Library:PairSliderRows(first, second)
     })
     pair:SetAttribute('SortClass', first.Type == 'Slider' and 'slider' or 'other')
     first.SliderPair, second.SliderPair = pair, pair
-    first.PairMate, second.PairMate = second, first
     left.Parent, right.Parent = pair, pair
     left.Position, right.Position = UDim2.fromOffset(0, 0), UDim2.new(0.5, 4, 0, 0)
     left.Size, right.Size = UDim2.new(0.5, -4, 0, left.Size.Y.Offset), UDim2.new(0.5, -4, 0, right.Size.Y.Offset)
@@ -4437,7 +4436,7 @@ end
         end
         Control.TextLabel.ClipsDescendants = false
         Field.Parent = Control.TextLabel
-        Field.LayoutOrder = 5
+        Field.LayoutOrder = -1
         local FieldInner = Field:FindFirstChildWhichIsA('Frame')
         if FieldInner then
             local edge = Field:FindFirstChild('ControlEdge')
@@ -11699,6 +11698,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
             Text = control.Text .. ': ' .. tostring(control.Value) .. control.Suffix,
             TextXAlignment = Enum.TextXAlignment.Center,
             ClearTextOnFocus = false,
+            TextTruncate = Enum.TextTruncate.AtEnd,
             Font = self.Font,
             TextSize = Library.UIFontSize,
             TextColor3 = self.FontColor,
@@ -11724,13 +11724,6 @@ function Library:FormatClassicControl(control, owner, text, anchor)
             local available = field.AbsoluteSize.X / math.max(Library.UIScale or 1, 0.01)
             if available <= 0 then
                 return
-            end
-            self:FitText(entry, available - 2, 9)
-            control.ValueEntry, control.FitSize = entry, entry.TextSize
-            local mate = control.PairMate
-            if mate and mate.ValueEntry and not mate.ValueEntry:IsFocused() then
-                local shared = math.min(control.FitSize, mate.FitSize)
-                entry.TextSize, mate.ValueEntry.TextSize = shared, shared
             end
             local limit = math.max(available, 40)
             local width = math.clamp(self:GetTextBounds(text, entry.Font, entry.TextSize) + 14, 40, limit)
@@ -11807,7 +11800,6 @@ function Library:FormatClassicControl(control, owner, text, anchor)
             UDim2.new(control.SliderPair and 0.5 or 1, control.SliderPair and -4 or 0, 0, captionHeight + height + (slider and 4 or 3))
         caption.Position, caption.Size, caption.TextSize =
             UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, captionHeight), Library.UIFontSize
-        Library:FitText(caption, row.AbsoluteSize.X / scale, 8)
         field.Position = UDim2.fromOffset(0, captionHeight + 1)
         field.Size = UDim2.new(1, 0, 0, height)
         if slider then
@@ -13844,7 +13836,7 @@ function Library:CreateWindow(...)
                     end,
                 })
                 item:AddSlider('NotificationLimit', {
-                    Text = 'maximum notifications',
+                    Text = 'max notifs',
                     Default = Library.NotificationLimit or 6,
                     Min = 1,
                     Max = 32,
@@ -14157,6 +14149,20 @@ function Library:CreateWindow(...)
     end
 
     local lastWidth, lastScale, lastSidebar, lastHeight, lastStacked
+    -- The game name takes whatever room the title leaves, then shrinks if it still doesn't fit.
+    local function fitGameName()
+        if Library.Unloaded or Library.Unloading or not notice.Parent then return end
+        local titleWidth = math.min(select(1, Library:GetTextBounds(title.Text, title.Font, title.TextSize)), title.Size.X.Offset + outer.Size.X.Offset)
+        local room = math.max(104, outer.Size.X.Offset - 134 - 8 - math.ceil(titleWidth) - 12)
+        notice.Position, notice.Size = UDim2.new(1, -134 - room, 0, 0), UDim2.fromOffset(room, 20)
+        notice.TextSize = Library.UIFontSize
+        Library:FitText(notice, room, 8)
+    end
+    for _, object in ipairs({ notice, title }) do
+        for _, property in ipairs({ 'Text', 'Font' }) do
+            Library:GiveSignal(object:GetPropertyChangedSignal(property):Connect(fitGameName))
+        end
+    end
     local function fit()
         if Library.Unloaded or Library.Unloading or not outer.Parent or not searchOuter.Parent then return end
         local screen = ScreenGui.AbsoluteSize
@@ -14211,7 +14217,7 @@ function Library:CreateWindow(...)
         search.PlaceholderText, search.TextSize = 'Search...', Library.UIFontSize
         nav.Size = UDim2.new(1, -16, 0, 22)
         title.Position, title.Size = UDim2.fromOffset(8, 0), UDim2.new(1, -250, 1, 0)
-        notice.Position, notice.Size = UDim2.new(1, -238, 0, 0), UDim2.fromOffset(104, 20)
+        fitGameName()
         close.Position, close.Size = UDim2.new(1, -22, 0, 2), UDim2.fromOffset(16, 16)
         close.Visible = true
         local navButtons = {}
