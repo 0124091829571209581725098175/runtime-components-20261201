@@ -61,7 +61,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 119
+Library.PhowgRevision = 120
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -1135,6 +1135,33 @@ function Library:BeginSliderEdit(control)
         end
     end)
 end
+-- Every control row carries its own margin, so one gap between rows keeps spacing even.
+Library.RowGap = 2
+function Library:MeasureRows(container)
+    local height, count = 0, 0
+    for _, child in ipairs(container:GetChildren()) do
+        if child:IsA('GuiObject') and child.Visible then
+            height += child.Size.Y.Offset
+            count += 1
+        end
+    end
+    return height + math.max(0, count - 1) * self.RowGap
+end
+function Library:InsetRow(outer)
+    if not self.ClassicEnabled then
+        return
+    end
+    local edge = outer:FindFirstChild('ControlEdge')
+    if edge then edge:Destroy() end
+    self:Create('UIPadding', {
+        Name = 'RowInset',
+        PaddingTop = UDim.new(0, 2),
+        PaddingBottom = UDim.new(0, 2),
+        PaddingLeft = UDim.new(0, 1),
+        PaddingRight = UDim.new(0, 1),
+        Parent = outer,
+    })
+end
 function Library:PairSliderRows(first, second)
     if first.SliderPair or not first.WorkspaceRow or not second.WorkspaceRow then
         return second
@@ -1197,6 +1224,7 @@ function Library:PairSliderRows(first, second)
     })
     pair:SetAttribute('SortClass', first.Type == 'Slider' and 'slider' or 'other')
     first.SliderPair, second.SliderPair = pair, pair
+    first.PairMate, second.PairMate = second, first
     left.Parent, right.Parent = pair, pair
     left.Position, right.Position = UDim2.fromOffset(0, 0), UDim2.new(0.5, 4, 0, 0)
     left.Size, right.Size = UDim2.new(0.5, -4, 0, left.Size.Y.Offset), UDim2.new(0.5, -4, 0, right.Size.Y.Offset)
@@ -4410,12 +4438,20 @@ end
         Control.TextLabel.ClipsDescendants = false
         Field.Parent = Control.TextLabel
         Field.LayoutOrder = 5
+        local FieldInner = Field:FindFirstChildWhichIsA('Frame')
+        if FieldInner then
+            local edge = Field:FindFirstChild('ControlEdge')
+            if edge then edge:Destroy() end
+            FieldInner.Position, FieldInner.Size = UDim2.fromOffset(1, 1), UDim2.new(1, -2, 1, -2)
+        end
 
         local function reflow()
             local height = math.max(16, Library.UIFontSize + 3)
             Field.Size = UDim2.fromOffset(AddonWidth, height)
             if Control.ToggleOuter then
-                Control.ToggleOuter.Size = UDim2.new(1, -4, 0, height + 4)
+                Control.ToggleOuter.Size = UDim2.new(1, 0, 0, height + 2)
+            elseif Control.TextLabel then
+                Control.TextLabel.Size = UDim2.new(1, 0, 0, height + 2)
             end
             if Groupbox.Resize then
                 Groupbox:Resize()
@@ -4425,7 +4461,7 @@ end
         Library.WorkspaceRows[Field] = reflow
         reflow()
 
-        Dropdown.AddonHost = Control
+        Dropdown.AddonHost, Control.HasDropdown = Control, true
         return Dropdown
     end
 
@@ -4438,6 +4474,9 @@ do
     local Funcs = {}
 
     function Funcs:AddBlank(Size)
+        if Library.ClassicEnabled then
+            return
+        end
         local Groupbox = self
         local Container = Groupbox.Container
 
@@ -4458,7 +4497,7 @@ do
         local Container = Groupbox.Container
 
         local TextLabel = Library:CreateLabel({
-            Size = UDim2.new(1, -4, 0, 15),
+            Size = UDim2.new(1, 0, 0, 15),
             TextSize = 14,
             Text = Text,
             TextWrapped = DoesWrap or false,
@@ -4483,7 +4522,7 @@ do
             measuredWidth = width
             local height =
                 select(2, Library:GetTextBounds(TextLabel.Text, Library.Font, 14, Vector2.new(width, math.huge)))
-            TextLabel.Size = UDim2.new(1, -4, 0, math.max(Library.WorkspaceEnabled and 20 or 15, height))
+            TextLabel.Size = UDim2.new(1, 0, 0, math.max(Library.ClassicEnabled and 16 or Library.WorkspaceEnabled and 20 or 15, height))
         end
         if DoesWrap then
             resizeWrapped()
@@ -4752,7 +4791,7 @@ do
         local DividerOuter = Library:Create('Frame', {
             BackgroundColor3 = Color3.new(0, 0, 0),
             BorderColor3 = Color3.new(0, 0, 0),
-            Size = UDim2.new(1, -4, 0, 5),
+            Size = UDim2.new(1, 0, 0, Library.ClassicEnabled and 9 or 5),
             ZIndex = 5,
             Parent = Container,
         })
@@ -4766,6 +4805,7 @@ do
             Parent = DividerOuter,
         })
         Library:StyleControl(DividerOuter, DividerInner, 4)
+        Library:InsetRow(DividerOuter)
 
         Library:AddToRegistry(DividerOuter, {
             BorderColor3 = 'Black',
@@ -5013,7 +5053,7 @@ do
             BorderColor3 = Library.OutlineColor,
             BorderMode = Enum.BorderMode.Inset,
             AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.fromScale(0, 0.5),
+            Position = UDim2.new(0, 1, 0.5, 0),
             Size = UDim2.fromOffset(10, 10),
             ZIndex = 6,
             Parent = ToggleOuter,
@@ -5270,6 +5310,13 @@ do
         Toggle.Container = Container
         Toggle.Owner = Groupbox
         Toggle.ToggleOuter = ToggleOuter
+        Library.WorkspaceRows = Library.WorkspaceRows or setmetatable({}, { __mode = 'k' })
+        Library.WorkspaceRows[ToggleOuter] = function()
+            if not Toggle.HasDropdown then
+                ToggleOuter.Size = UDim2.new(1, 0, 0, math.max(16, Library.UIFontSize + 4))
+            end
+        end
+        Library.WorkspaceRows[ToggleOuter]()
         setmetatable(Toggle, BaseAddons)
 
         Toggles[Idx] = Toggle
@@ -7074,17 +7121,13 @@ do
         local Layout = Library:Create('UIListLayout', {
             FillDirection = Enum.FillDirection.Vertical,
             SortOrder = Enum.SortOrder.LayoutOrder,
+            Padding = UDim.new(0, Library.RowGap),
             Parent = Frame,
         })
         function Depbox:Resize(immediate)
-            local height = 0
-            for _, child in ipairs(Frame:GetChildren()) do
-                if child:IsA('GuiObject') and child.Visible then
-                    height = height + child.Size.Y.Offset
-                end
-            end
+            local height = Library:MeasureRows(Frame)
             Frame.Size = UDim2.new(1, 0, 0, height)
-            local expanded = self.Expanded == true
+            local expanded = self.Expanded == true and height > 0
             local target = expanded and height or 0
             if self.TargetHeight == target and Holder.Visible == expanded and not immediate then
                 return
@@ -11607,6 +11650,12 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         return
     end
     local searchList = control.Type == 'Dropdown' and control.Filtered ~= nil
+    local fieldInner = control.Type ~= 'Slider' and field:FindFirstChildWhichIsA('Frame')
+    if fieldInner then
+        local edge = field:FindFirstChild('ControlEdge')
+        if edge then edge:Destroy() end
+        fieldInner.Position, fieldInner.Size = UDim2.fromOffset(1, 1), UDim2.new(1, -2, 1, -2)
+    end
     local row = self:Create('Frame', {
         Name = 'ClassicControlRow',
         Parent = container,
@@ -11632,7 +11681,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         local inner = field:FindFirstChildWhichIsA('Frame')
         local display = inner and inner:FindFirstChildWhichIsA('TextLabel')
         if inner then
-            inner.Position, inner.Size = UDim2.fromOffset(0, 1), UDim2.new(1, 0, 1, -2)
+            inner.Position, inner.Size = UDim2.fromOffset(1, 1), UDim2.new(1, -2, 1, -2)
             inner.BorderSizePixel = 0
             local stroke = inner:FindFirstChild('ControlStroke')
             if stroke then
@@ -11676,7 +11725,13 @@ function Library:FormatClassicControl(control, owner, text, anchor)
             if available <= 0 then
                 return
             end
-            self:FitText(entry, available - 8, 9)
+            self:FitText(entry, available - 2, 9)
+            control.ValueEntry, control.FitSize = entry, entry.TextSize
+            local mate = control.PairMate
+            if mate and mate.ValueEntry and not mate.ValueEntry:IsFocused() then
+                local shared = math.min(control.FitSize, mate.FitSize)
+                entry.TextSize, mate.ValueEntry.TextSize = shared, shared
+            end
             local limit = math.max(available, 40)
             local width = math.clamp(self:GetTextBounds(text, entry.Font, entry.TextSize) + 14, 40, limit)
             entry.Size = UDim2.new(0, width, 1, 0)
@@ -11749,7 +11804,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         local height = searchList and (control.ClassicListHeight or 120)
             or math.max(slider and 16 or 18, Library.UIFontSize + 4)
         row.Size =
-            UDim2.new(control.SliderPair and 0.5 or 1, control.SliderPair and -4 or 0, 0, captionHeight + height + (slider and 6 or 2))
+            UDim2.new(control.SliderPair and 0.5 or 1, control.SliderPair and -4 or 0, 0, captionHeight + height + (slider and 4 or 3))
         caption.Position, caption.Size, caption.TextSize =
             UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, captionHeight), Library.UIFontSize
         Library:FitText(caption, row.AbsoluteSize.X / scale, 8)
@@ -11757,7 +11812,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         field.Size = UDim2.new(1, 0, 0, height)
         if slider then
             caption.Visible = false
-            field.Position, field.Size = UDim2.fromOffset(0, 3), UDim2.new(1, 0, 0, height)
+            field.Position, field.Size = UDim2.fromOffset(0, 2), UDim2.new(1, 0, 0, height)
             if sync_entry then
                 sync_entry(true)
             end
@@ -11957,9 +12012,10 @@ do
     function BaseGroupbox.__index:AddButton(...)
         local result = originalButton(self, ...)
         if Library.WorkspaceEnabled then
-            local height = Library.ClassicEnabled and 22 or 30
+            local height = Library.ClassicEnabled and 26 or 30
             result.Outer.Name = 'ActionButton'
-            result.Outer.Size = UDim2.new(1, -4, 0, height)
+            result.Outer.Size = UDim2.new(1, 0, 0, height)
+            Library:InsetRow(result.Outer)
             result.Label.TextSize = Library.UIFontSize + (Library.ClassicEnabled and 0 or 2)
             result.AddButton = function(item, ...)
                 local row = item.ButtonRow
@@ -11969,7 +12025,7 @@ do
                         Parent = item.Outer.Parent,
                         BackgroundTransparency = 1,
                         BorderSizePixel = 0,
-                        Size = UDim2.new(1, -4, 0, height),
+                        Size = UDim2.new(1, 0, 0, height),
                         ZIndex = item.Outer.ZIndex,
                         LayoutOrder = item.Outer.LayoutOrder,
                     })
@@ -11979,6 +12035,7 @@ do
                 end
                 local second = originalButton(self, ...)
                 second.Outer.Parent, second.ButtonRow = row, row
+                Library:InsetRow(second.Outer)
                 second.Label.TextSize = Library.UIFontSize + (Library.ClassicEnabled and 0 or 2)
                 second.AddButton = item.AddButton
                 local buttons = {}
@@ -12051,6 +12108,8 @@ do
         )
         local result = BaseGroupbox.__index.AddButton(proxy, ...)
         result.Outer.Name = 'SectionActionButton'
+        local inset = result.Outer:FindFirstChild('RowInset')
+        if inset then inset:Destroy() end
         result.Label.TextSize = Library.UIFontSize
         self.HeaderButtons[#self.HeaderButtons + 1] = result
         result.AddButton = function(_, ...)
@@ -12069,11 +12128,11 @@ do
     function BaseGroupbox.__index:AddLabel(text, wrap)
         local result = originalLabel(self, text, wrap)
         if Library.WorkspaceEnabled then
-            result.TextLabel.Size = UDim2.new(1, -4, 0, math.max(16, result.TextLabel.Size.Y.Offset))
+            result.TextLabel.Size = UDim2.new(1, 0, 0, math.max(16, result.TextLabel.Size.Y.Offset))
             local set = result.SetText
             result.SetText = function(item, value)
                 set(item, value)
-                item.TextLabel.Size = UDim2.new(1, -4, 0, math.max(16, item.TextLabel.Size.Y.Offset))
+                item.TextLabel.Size = UDim2.new(1, 0, 0, math.max(16, item.TextLabel.Size.Y.Offset))
                 self:Resize()
             end
             self:Resize()
@@ -13659,7 +13718,8 @@ function Library:CreateWindow(...)
                 BackgroundTransparency = 1,
                 ZIndex = 5,
             })
-            local layout = frame('UIListLayout', { Parent = container, SortOrder = Enum.SortOrder.LayoutOrder })
+            local layout = frame('UIListLayout', { Parent = container, SortOrder = Enum.SortOrder.LayoutOrder,
+                Padding = UDim.new(0, Library.RowGap) })
             section.Container, section.Holder, section.TextLabel = container, holder, sectionLabel
             section.ChromaBtn, section.ChromaBtnInner, section.ChromaBtnLabel = chroma, chroma, chroma
             setmetatable(section, BaseGroupbox)
@@ -13678,12 +13738,7 @@ function Library:CreateWindow(...)
                 end
                 local headerHeight = math.max(21, Library.UIFontSize + 9)
                 container.Position = UDim2.fromOffset(6, headerHeight)
-                local height = 0
-                for _, child in ipairs(game.GetChildren(container) or {}) do
-                    if child:IsA('GuiObject') and child.Visible then
-                        height = height + child.Size.Y.Offset
-                    end
-                end
+                local height = Library:MeasureRows(container)
                 container.Size, holder.Size = UDim2.new(1, -12, 0, height), UDim2.new(1, 0, 0, height + headerHeight + 5)
                 if box then
                     box:Resize()
