@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 131
+Library.PhowgRevision = 132
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -1554,6 +1554,22 @@ function Library:Confirm(Info)
         BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), Active = true, ZIndex = 400,
     })
     self.ConfirmBlocker = blocker
+    -- The blocker takes every click in the window. Scrolling passes through it, so that is paused too.
+    local held = {}
+    for _, object in ipairs(holder:GetDescendants()) do
+        if object:IsA('ScrollingFrame') and object.ScrollingEnabled then
+            object.ScrollingEnabled = false
+            held[#held + 1] = object
+        end
+    end
+    local function release()
+        for _, object in ipairs(held) do
+            object.ScrollingEnabled = true
+        end
+        table.clear(held)
+        if self.ConfirmBlocker == blocker then self.ConfirmBlocker = nil end
+        if blocker.Parent then blocker:Destroy() end
+    end
     local dialog = self:Create('Frame', {
         Name = 'ConfirmDialog',
         Parent = holder,
@@ -1569,8 +1585,7 @@ function Library:Confirm(Info)
         if self.ConfirmDialog == dialog then
             self.ConfirmDialog = nil
         end
-        if self.ConfirmBlocker == blocker then self.ConfirmBlocker = nil end
-        if blocker.Parent then blocker:Destroy() end
+        release()
     end)
 
     local description = tostring(Info.Description or Info.Text or '')
@@ -1631,8 +1646,7 @@ function Library:Confirm(Info)
         if self.ConfirmDialog == dialog then
             self.ConfirmDialog = nil
         end
-        if self.ConfirmBlocker == blocker then self.ConfirmBlocker = nil end
-        blocker:Destroy()
+        release()
         dialog:Destroy()
         if Info.OnClose then
             Info.OnClose(result)
