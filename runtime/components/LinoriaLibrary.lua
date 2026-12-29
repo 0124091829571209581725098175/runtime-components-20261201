@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 129
+Library.PhowgRevision = 130
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -1140,6 +1140,25 @@ function Library:PairSliderRows(first, second)
     return second
 end
 
+-- Two quick right clicks set a slider to 0, or to its closest limit when 0 is out of range.
+function Library:SliderRightClick(control, hit)
+    if self.Unloaded or self.ConfirmBlocker or self.ActiveSliderDrag or self:MouseIsOverOpenedFrame(hit) then
+        return
+    end
+    local now = os.clock()
+    if now - (control.LastRightClick or -1) > 0.35 then
+        control.LastRightClick = now
+        return
+    end
+    control.LastRightClick = nil
+    control:SetValue(0)
+    local entry = control.NumericEntry
+    if entry and entry:IsFocused() then
+        entry.Text = tostring(control.Value)
+        entry:ReleaseFocus()
+    end
+    self:AttemptSave(control.ControlIndex, control)
+end
 function Library:BindSliderInput(control, track)
     control.Track = track
     local hit = self:Create('TextButton', {
@@ -1158,6 +1177,10 @@ function Library:BindSliderInput(control, track)
         hit.Size = UDim2.new(track.Size.X.Scale, track.Size.X.Offset, 1, 0)
     end)
     hit.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton2 then
+            self:SliderRightClick(control, hit)
+            return
+        end
         if not self:IsClickInput(input) or self.Unloaded or self:MouseIsOverOpenedFrame(hit) then
             return
         end
