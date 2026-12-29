@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 124
+Library.PhowgRevision = 125
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -589,10 +589,21 @@ function Library:RegisterControl(index, control, owner, label, row)
     end
     local workspaceRow = self.FormatWorkspaceControl and self:FormatWorkspaceControl(control, owner, label, row)
     row = workspaceRow or row
+    if owner then
+        local previous = owner.PendingSlider
+        owner.PendingSlider = nil
+        if control.Type == 'Slider' and control.WorkspaceRow then
+            if previous and previous.WorkspaceRow and previous.WorkspaceRow.Parent == control.WorkspaceRow.Parent then
+                self:PairSliderRows(previous, control)
+            else
+                owner.PendingSlider = control
+            end
+        end
+    end
     self.ControlRegistry[index] = {
         Index = index,
         Control = control,
-        Label = tostring(label or index):lower(),
+        Label = (tostring(label or index):lower():gsub('_', ' ')),
         Group = group,
         Tab = tab,
         Category = category,
@@ -753,6 +764,12 @@ end
 
 function Library:ApplyTextStroke(instance)
     instance.TextStrokeTransparency = 1
+    Library:Create('UIStroke', {
+        Color = Color3.new(0, 0, 0),
+        Thickness = 1,
+        LineJoinMode = Enum.LineJoinMode.Miter,
+        Parent = instance,
+    })
 end
 
 Library.ControlTweens = {}
@@ -863,6 +880,18 @@ end
 function Library:StyleControl(Outer, Inner, Radius, Region)
     if self.InternalSettingsHost and Outer:IsDescendantOf(self.InternalSettingsHost) then return end
     if Inner:FindFirstChild('ControlStroke') then
+        return
+    end
+    if Outer ~= Inner then
+        Outer.BorderSizePixel, Inner.BorderSizePixel = 1, 1
+        if Radius ~= 0 and Inner.BackgroundTransparency < 1 and Inner.ClassName == 'Frame' and not Inner:FindFirstChild('ReferenceShading') then
+            Library:Create('UIGradient', {
+                Name = 'ReferenceShading',
+                Rotation = 90,
+                Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(212, 212, 212)),
+                Parent = Inner,
+            })
+        end
         return
     end
     Outer.BorderSizePixel = 0
@@ -1109,7 +1138,7 @@ function Library:BeginSliderEdit(control)
     end)
 end
 -- Every control row carries its own margin, so one gap between rows keeps spacing even.
-Library.RowGap = 4
+Library.RowGap = 5
 function Library:MeasureRows(container)
     local height, count = 0, 0
     for _, child in ipairs(container:GetChildren()) do
@@ -1120,21 +1149,33 @@ function Library:MeasureRows(container)
     end
     return height + math.max(0, count - 1) * self.RowGap
 end
-function Library:InsetRow(outer)
-    if not self.ClassicEnabled then
+function Library:InsetRow() end
+function Library:LayoutSliderPair(pair)
+    local sliders = self.SliderPairs and self.SliderPairs[pair]
+    if not sliders then
         return
     end
-    local edge = outer:FindFirstChild('ControlEdge')
-    if edge then edge:Destroy() end
-    self:Create('UIPadding', {
-        Name = 'RowInset',
-        PaddingTop = UDim.new(0, 2),
-        PaddingBottom = UDim.new(0, 2),
-        PaddingLeft = UDim.new(0, 2),
-        PaddingRight = UDim.new(0, 2),
-        Parent = outer,
-    })
-    outer.BackgroundColor3, outer.BackgroundTransparency = self.Black, 0
+    local width = pair.AbsoluteSize.X / math.max(self.UIScale or 1, 0.01)
+    local room, fits = (width > 0 and width or 278) / 2 - 2, true
+    for _, slider in ipairs(sliders) do
+        local suffix = tostring(slider.Suffix or '')
+        local decimals = slider.Max - slider.Min < 10 and (slider.Rounding or 0) > 0 and '.00' or ''
+        local value = slider.Max .. decimals .. suffix .. '/' .. slider.Max .. suffix
+        for _, text in ipairs({ slider.Text or '', value }) do
+            fits = fits and self:GetTextBounds(text, self.Font, self.UIFontSize) <= room - 4
+        end
+    end
+    local left, right = sliders[1].WorkspaceRow, sliders[2].WorkspaceRow
+    local first, second = left.Size.Y.Offset, right.Size.Y.Offset
+    if fits then
+        left.Position, left.Size = UDim2.fromOffset(0, 0), UDim2.new(0.5, -1, 0, first)
+        right.Position, right.Size = UDim2.new(0.5, 1, 0, 0), UDim2.new(0.5, -1, 0, second)
+        pair.Size = UDim2.new(1, 0, 0, math.max(first, second))
+    else
+        left.Position, left.Size = UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, first)
+        right.Position, right.Size = UDim2.fromOffset(0, first + self.RowGap), UDim2.new(1, 0, 0, second)
+        pair.Size = UDim2.new(1, 0, 0, first + self.RowGap + second)
+    end
 end
 function Library:PairSliderRows(first, second)
     if first.SliderPair or not first.WorkspaceRow or not second.WorkspaceRow then
@@ -1144,48 +1185,6 @@ function Library:PairSliderRows(first, second)
     local container, owner = left.Parent, first.Groupbox
     if not container or right.Parent ~= container then
         return second
-    end
-    local ordered, lastOrder = {}, 0
-    local children = container:GetChildren()
-    for _, child in ipairs(children) do
-        if child:IsA('GuiObject') then
-            lastOrder = math.max(lastOrder, child.LayoutOrder)
-        end
-    end
-    for index, child in ipairs(children) do
-        if child:IsA('GuiObject') then
-            local order = child.LayoutOrder == 0 and lastOrder + index or child.LayoutOrder
-            ordered[#ordered + 1] = { Object = child, Index = index, Order = order }
-        end
-    end
-    table.sort(ordered, function(a, b)
-        return a.Order == b.Order and a.Index < b.Index or a.Order < b.Order
-    end)
-    for index, item in ipairs(ordered) do
-        item.Object.LayoutOrder = index
-    end
-    local leftIndex, rightIndex
-    for index, item in ipairs(ordered) do
-        if item.Object == left then leftIndex = index end
-        if item.Object == right then rightIndex = index end
-    end
-    if leftIndex and rightIndex and leftIndex < rightIndex then
-        for index = leftIndex + 1, rightIndex - 1 do
-            local spacer = ordered[index].Object
-            if spacer.Name == 'ControlSpacer' and spacer.Size.Y.Offset <= 3 then spacer:Destroy() end
-        end
-        local kept = false
-        for index = leftIndex - 1, 1, -1 do
-            local spacer = ordered[index].Object
-            if spacer.Name ~= 'ControlSpacer' or spacer.Size.Y.Offset > 3 then break end
-            if kept then spacer:Destroy() else spacer.Size = UDim2.new(1, 0, 0, 2); kept = true end
-        end
-        kept = false
-        for index = rightIndex + 1, #ordered do
-            local spacer = ordered[index].Object
-            if spacer.Name ~= 'ControlSpacer' or spacer.Size.Y.Offset > 3 then break end
-            if kept then spacer:Destroy() else spacer.Size = UDim2.new(1, 0, 0, 2); kept = true end
-        end
     end
     local pair = self:Create('Frame', {
         Name = 'SliderRow',
@@ -1199,15 +1198,18 @@ function Library:PairSliderRows(first, second)
     pair:SetAttribute('SortClass', first.Type == 'Slider' and 'slider' or 'other')
     first.SliderPair, second.SliderPair = pair, pair
     left.Parent, right.Parent = pair, pair
-    left.Position, right.Position = UDim2.fromOffset(0, 0), UDim2.new(0.5, 4, 0, 0)
-    left.Size, right.Size = UDim2.new(0.5, -4, 0, left.Size.Y.Offset), UDim2.new(0.5, -4, 0, right.Size.Y.Offset)
+    self.SliderPairs = self.SliderPairs or setmetatable({}, { __mode = 'k' })
+    self.SliderPairs[pair] = { first, second }
+    pair:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()
+        self:LayoutSliderPair(pair)
+    end)
     for _, row in ipairs({ left, right }) do
         local reflow = self.WorkspaceRows and self.WorkspaceRows[row]
         if reflow then
             reflow()
         end
     end
-    pair.Size = UDim2.new(1, 0, 0, math.max(left.Size.Y.Offset, right.Size.Y.Offset))
+    self:LayoutSliderPair(pair)
     if owner and owner.Resize then
         owner:Resize()
     end
@@ -1340,7 +1342,6 @@ function Library:StyleSlider(Outer, Inner, Fill)
     Library:StyleControl(Outer, Inner, 4)
     local shading = Inner:FindFirstChild('ReferenceShading')
     if shading then shading:Destroy() end
-    Fill.BorderSizePixel = 0
 end
 function Library:CreateLabel(Properties, IsHud)
     local _Instance = Library:Create('TextLabel', {
@@ -2867,9 +2868,14 @@ do
         _CheckerFrame.Size = UDim2.fromScale(1, 1)
         local ColorPreview = Library:Create('Frame', {
             Name = 'ColorPreview', BackgroundColor3 = ColorPicker.Value,
-            BackgroundTransparency = ColorPicker.Transparency, BorderSizePixel = 0,
+            BackgroundTransparency = ColorPicker.Transparency, BorderSizePixel = 1,
+            BorderMode = Enum.BorderMode.Inset, BorderColor3 = DisplayFrame.BorderColor3,
             Size = UDim2.fromScale(1, 1), ZIndex = 7, Parent = DisplayFrame,
         })
+        DisplayFrame.BorderSizePixel = 0
+        DisplayFrame:GetPropertyChangedSignal('BorderColor3'):Connect(function()
+            ColorPreview.BorderColor3 = DisplayFrame.BorderColor3
+        end)
 
         -- 1/16/23
         -- Rewrote this to be placed inside the Library ScreenGui
@@ -2907,7 +2913,7 @@ do
             ZIndex = 16,
             Parent = PickerFrameOuter,
         })
-        Library:StyleControl(PickerFrameOuter, PickerFrameInner, 4)
+        Library:StyleControl(PickerFrameOuter, PickerFrameInner, 0)
 
         local Highlight = Library:Create('Frame', {
             BackgroundColor3 = Library.AccentColor,
@@ -3060,7 +3066,7 @@ do
             ZIndex = 20,
             Parent = ChromaOuter,
         })
-        Library:StyleControl(ChromaOuter, ChromaInner, 4)
+        Library:StyleControl(ChromaOuter, ChromaInner, 0)
 
         Library:AddToRegistry(ChromaInner, {
             BackgroundColor3 = 'MainColor',
@@ -3100,7 +3106,7 @@ do
             ZIndex = 19,
             Parent = TransOuter,
         })
-        Library:StyleControl(TransOuter, TransInner, 4)
+        Library:StyleControl(TransOuter, TransInner, 0)
 
         Library:AddToRegistry(TransInner, { BorderColor3 = 'OutlineColor' })
 
@@ -3145,7 +3151,7 @@ do
             ZIndex = 19,
             Parent = SpeedOuter,
         })
-        Library:StyleControl(SpeedOuter, SpeedInner, 4)
+        Library:StyleControl(SpeedOuter, SpeedInner, 0)
 
         Library:AddToRegistry(SpeedInner, {
             BackgroundColor3 = 'MainColor',
@@ -3818,7 +3824,7 @@ do
             ZIndex = 7,
             Parent = PickOuter,
         })
-        Library:StyleControl(PickOuter, PickInner, 4)
+        Library:StyleControl(PickOuter, PickInner, 0)
 
         Library:AddToRegistry(PickInner, {
             BackgroundColor3 = 'BackgroundColor',
@@ -3827,7 +3833,7 @@ do
 
         local DisplayLabel = Library:CreateLabel({
             Size = UDim2.new(1, 0, 1, 0),
-            TextSize = Library.UIFontSize,
+            TextSize = 13,
             Text = Info.Default,
             TextWrapped = true,
             ZIndex = 8,
@@ -3841,7 +3847,7 @@ do
                 Text = 'None'
             end
             local Width = Library:GetTextBounds(Text, DisplayLabel.Font, DisplayLabel.TextSize)
-            PickOuter.Size = UDim2.new(0, math.clamp(math.ceil(Width) + 10, 26, 96), 0, 13)
+            PickOuter.Size = UDim2.new(0, math.clamp(math.ceil(Width) + 10, 28, 96), 0, 15)
         end
         DisplayLabel:GetPropertyChangedSignal('Text'):Connect(ResizeChip)
         DisplayLabel:GetPropertyChangedSignal('Font'):Connect(ResizeChip)
@@ -3875,7 +3881,7 @@ do
             ZIndex = 15,
             Parent = ModeSelectOuter,
         })
-        Library:StyleControl(ModeSelectOuter, ModeSelectInner, 4)
+        Library:StyleControl(ModeSelectOuter, ModeSelectInner, 0)
 
         Library:AddToRegistry(ModeSelectInner, {
             BackgroundColor3 = 'BackgroundColor',
@@ -4396,7 +4402,7 @@ end
         if FieldInner then
             local edge = Field:FindFirstChild('ControlEdge')
             if edge then edge:Destroy() end
-            FieldInner.Position, FieldInner.Size = UDim2.fromOffset(2, 2), UDim2.new(1, -4, 1, -4)
+            FieldInner.Position, FieldInner.Size = UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1)
             Field.BackgroundColor3, Field.BackgroundTransparency = Library.Black, 0
         end
 
@@ -4477,7 +4483,7 @@ do
             measuredWidth = width
             local height =
                 select(2, Library:GetTextBounds(TextLabel.Text, Library.Font, 14, Vector2.new(width, math.huge)))
-            TextLabel.Size = UDim2.new(1, 0, 0, math.max(Library.ClassicEnabled and 16 or Library.WorkspaceEnabled and 20 or 15, height))
+            TextLabel.Size = UDim2.new(1, 0, 0, math.max(Library.ClassicEnabled and 15 or Library.WorkspaceEnabled and 20 or 15, height))
         end
         if DoesWrap then
             resizeWrapped()
@@ -4500,7 +4506,6 @@ do
                 Padding = UDim.new(0, 4),
                 FillDirection = Enum.FillDirection.Horizontal,
                 HorizontalAlignment = Enum.HorizontalAlignment.Right,
-                VerticalAlignment = Enum.VerticalAlignment.Center,
                 SortOrder = Enum.SortOrder.LayoutOrder,
                 Parent = TextLabel,
             })
@@ -4747,9 +4752,16 @@ do
         local DividerOuter = Library:Create('Frame', {
             BackgroundColor3 = Color3.new(0, 0, 0),
             BorderColor3 = Color3.new(0, 0, 0),
-            Size = UDim2.new(1, 0, 0, Library.ClassicEnabled and 9 or 5),
+            Position = UDim2.fromOffset(0, 2),
+            Size = UDim2.new(1, 0, 0, 5),
             ZIndex = 5,
-            Parent = Container,
+            Parent = Library:Create('Frame', {
+                Name = 'DividerRow',
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, 0, 0, 11),
+                ZIndex = 5,
+                Parent = Container,
+            }),
         })
 
         local DividerInner = Library:Create('Frame', {
@@ -4760,7 +4772,7 @@ do
             ZIndex = 6,
             Parent = DividerOuter,
         })
-        Library:StyleControl(DividerOuter, DividerInner, 4)
+        Library:StyleControl(DividerOuter, DividerInner, 0)
         Library:InsetRow(DividerOuter)
 
         Library:AddToRegistry(DividerOuter, {
@@ -4994,7 +5006,7 @@ do
             BackgroundColor3 = Color3.new(0, 0, 0),
             BackgroundTransparency = 1,
             BorderColor3 = Color3.new(0, 0, 0),
-            Size = UDim2.new(1, -4, 0, 16),
+            Size = UDim2.new(1, 0, 0, 15),
             ZIndex = 5,
             Parent = Container,
         })
@@ -5008,18 +5020,20 @@ do
             BackgroundColor3 = Library.MainColor,
             BorderColor3 = Library.OutlineColor,
             BorderMode = Enum.BorderMode.Inset,
-            AnchorPoint = Vector2.new(0, 0.5),
-            Position = UDim2.new(0, 2, 0.5, 0),
-            Size = UDim2.fromOffset(9, 9),
+            Size = UDim2.fromOffset(13, 13),
             ZIndex = 6,
             Parent = ToggleOuter,
         })
 
-        Library:Create('Frame', {
-            Name = 'ToggleEdge', BackgroundColor3 = Library.Black, BorderSizePixel = 0,
-            AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(13, 13),
-            ZIndex = 5, Parent = ToggleOuter,
+        local ToggleEdge = Library:Create('Frame', {
+            Name = 'ToggleEdge',
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BorderColor3 = Color3.new(0, 0, 0),
+            Size = UDim2.fromOffset(13, 13),
+            ZIndex = 5,
+            Parent = ToggleOuter,
         })
+        Library:AddToRegistry(ToggleEdge, { BorderColor3 = 'Black' })
         Library:AddToRegistry(ToggleInner, {
             BackgroundColor3 = 'MainColor',
             BorderColor3 = 'OutlineColor',
@@ -5081,13 +5095,24 @@ do
             local Width = ToggleOuter.AbsoluteSize.X / Scale
             local AddonWidth = AddonLayout.AbsoluteContentSize.X / Scale
             local Reserved = AddonWidth > 0 and math.ceil(AddonWidth) + 6 or 0
-            ToggleText.Size = UDim2.new(0, math.max(0, Width - 19 - Reserved), 1, 0)
+            ToggleText.Size = UDim2.new(0, math.max(0, Width - 19 - Reserved), 0, 21)
             ToggleRegion.Position = UDim2.fromOffset(19, 0)
             ToggleRegion.Size = UDim2.new(0, math.max(0, Width - 19 - Reserved), 1, 0)
         end
         ToggleText.Size = UDim2.new(1, -19, 1, 0)
         ToggleRegion.Position = UDim2.fromOffset(19, 0)
         ToggleRegion.Size = UDim2.new(1, -19, 1, 0)
+        local function placeToggle()
+            local height = ToggleOuter.Size.Y.Offset
+            local tall = height > math.max(15, Library.UIFontSize + 1)
+            local y = tall and math.floor((height - 13) / 2) or 0
+            ToggleEdge.Position, ToggleInner.Position = UDim2.fromOffset(0, y), UDim2.fromOffset(0, y)
+            ToggleText.Position = UDim2.fromOffset(18, y - 4)
+            ToggleText.Size = UDim2.new(ToggleText.Size.X.Scale, ToggleText.Size.X.Offset, 0, 21)
+            ToggleLabel.Position = UDim2.fromOffset(24, tall and 0 or 1)
+            AddonLayout.VerticalAlignment = tall and Enum.VerticalAlignment.Center or Enum.VerticalAlignment.Top
+        end
+        ToggleOuter:GetPropertyChangedSignal('Size'):Connect(placeToggle)
         function Toggle:EnsureAddonLayout()
             if self.AddonLayoutConnected then return end
             self.AddonLayoutConnected = true
@@ -5097,7 +5122,6 @@ do
                 if ToggleOuter.Parent then UpdateToggleLayout() end
             end)
         end
-        Library:StyleControl(ToggleOuter, ToggleInner, 2, ToggleRegion)
         local ToggleThumb = Library:CreateLabel({
             Name = 'ClassicCheck',
             Text = '',
@@ -5109,7 +5133,9 @@ do
             Parent = ToggleInner,
         })
         Library:AddToRegistry(ToggleThumb, { TextColor3 = 'BackgroundColor' })
-        Library:OnHighlight(ToggleRegion, ToggleOuter, { BorderColor3 = 'AccentColor' }, { BorderColor3 = 'Black' })
+        Library:OnHighlight(ToggleRegion, ToggleEdge, { BorderColor3 = 'AccentColor' }, { BorderColor3 = 'Black' })
+        placeToggle()
+        Library:OnHighlight(ToggleInner, ToggleEdge, { BorderColor3 = 'AccentColor' }, { BorderColor3 = 'Black' })
 
         function Toggle:UpdateColors()
             Toggle:Display()
@@ -5253,7 +5279,7 @@ do
         Library.WorkspaceRows = Library.WorkspaceRows or setmetatable({}, { __mode = 'k' })
         Library.WorkspaceRows[ToggleOuter] = function()
             if not Toggle.HasDropdown then
-                ToggleOuter.Size = UDim2.new(1, 0, 0, math.max(16, Library.UIFontSize + 2))
+                ToggleOuter.Size = UDim2.new(1, 0, 0, math.max(15, Library.UIFontSize + 1))
             end
         end
         Library.WorkspaceRows[ToggleOuter]()
@@ -5377,7 +5403,6 @@ do
 
         local HideBorderRight = Library:Create('Frame', {
             BackgroundColor3 = Library.AccentColor,
-            BackgroundTransparency = 1,
             BorderSizePixel = 0,
             Position = UDim2.new(1, 0, 0, 0),
             Size = UDim2.new(0, 1, 1, 0),
@@ -5598,7 +5623,6 @@ do
 
             local S2Hide = Library:Create('Frame', {
                 BackgroundColor3 = Library.AccentColor,
-                BackgroundTransparency = 1,
                 BorderSizePixel = 0,
                 Position = UDim2.new(1, 0, 0, 0),
                 Size = UDim2.new(0, 1, 1, 0),
@@ -5874,7 +5898,7 @@ do
             ZIndex = 21,
             Parent = ListOuter,
         })
-        Library:StyleControl(ListOuter, ListInner, 4)
+        Library:StyleControl(ListOuter, ListInner, 0)
 
         Library:AddToRegistry(ListInner, {
             BackgroundColor3 = 'MainColor',
@@ -6462,7 +6486,7 @@ do
             ZIndex = 6,
             Parent = ListOuter,
         })
-        Library:StyleControl(ListOuter, ListInner, 4)
+        Library:StyleControl(ListOuter, ListInner, 0)
 
         Library:AddToRegistry(ListInner, {
             BackgroundColor3 = 'MainColor',
@@ -11540,7 +11564,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
     if fieldInner then
         local edge = field:FindFirstChild('ControlEdge')
         if edge then edge:Destroy() end
-        fieldInner.Position, fieldInner.Size = UDim2.fromOffset(2, 2), UDim2.new(1, -4, 1, -4)
+        fieldInner.Position, fieldInner.Size = UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1)
     end
     local row = self:Create('Frame', {
         Name = 'ClassicControlRow',
@@ -11567,17 +11591,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         local inner = field:FindFirstChildWhichIsA('Frame')
         local display = inner and inner:FindFirstChildWhichIsA('TextLabel')
         if inner then
-            local edge = field:FindFirstChild('ControlEdge')
-            if edge then edge:Destroy() end
-            inner.Position, inner.Size = UDim2.fromOffset(2, 2), UDim2.new(1, -4, 1, -4)
-            inner.BorderSizePixel = 0
-            local stroke = inner:FindFirstChild('ControlStroke')
-            if stroke then
-                stroke.Transparency = 0
-            end
-        end
-        if display then
-            display.Visible = false
+            inner.Position, inner.Size = UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1)
         end
         local entry = self:Create('TextBox', {
             Name = 'SliderValue',
@@ -11593,6 +11607,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
             TextColor3 = self.FontColor,
             BackgroundColor3 = self.MainColor,
             BackgroundTransparency = 1,
+            TextTransparency = 1,
             BorderSizePixel = 0,
             ZIndex = 12,
         })
@@ -11629,15 +11644,17 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         entry.Focused:Connect(function()
             Library.FocusedSlider = control
             entry.Text = tostring(control.Value)
-            entry.BackgroundTransparency = 0.25
+            entry.TextTransparency, entry.BackgroundTransparency = 0, 0
+            if display then display.Visible = false end
             editorStroke.Transparency = 0
         end)
         entry.FocusLost:Connect(function()
             if Library.FocusedSlider == control then
                 Library.FocusedSlider = nil
             end
-            entry.BackgroundTransparency = 1
+            entry.TextTransparency, entry.BackgroundTransparency = 1, 1
             editorStroke.Transparency = 1
+            if display then display.Visible = true end
             local value = tonumber(entry.Text)
             if value and value == value and math.abs(value) ~= math.huge then
                 value = tonumber(string.format('%.' .. math.clamp(control.Rounding or 0, 0, 10) .. 'f', value))
@@ -11682,29 +11699,26 @@ function Library:FormatClassicControl(control, owner, text, anchor)
     local function reflow()
         local scale = math.max(Library.UIScale or 1, 0.01)
         local slider = control.Type == 'Slider'
-        local captionHeight = slider and math.max(12, Library.UIFontSize - 1) or math.max(13, Library.UIFontSize + 1)
-        local height = searchList and (control.ClassicListHeight or 120)
-            or math.max(slider and 15 or 18, Library.UIFontSize + (slider and 1 or 6))
-        row.Size =
-            UDim2.new(control.SliderPair and 0.5 or 1, control.SliderPair and -4 or 0, 0, captionHeight + height + (slider and 0 or 1))
+        local grow = Library.UIFontSize - 14
+        local input = control.Type == 'Input'
+        local captionHeight = (input and 15 or 10) + grow
+        local top = captionHeight + (input and 1 or 3)
+        local height = searchList and (control.ClassicListHeight or 120) or (slider and 13 or 20) + math.max(0, grow)
+        row.Size = UDim2.new(control.SliderPair and row.Size.X.Scale or 1, control.SliderPair and row.Size.X.Offset or 0,
+            0, top + height + (slider and 1 or 0))
+        caption.TextYAlignment = input and Enum.TextYAlignment.Center or Enum.TextYAlignment.Bottom
         caption.Position, caption.Size, caption.TextSize =
             UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, captionHeight), Library.UIFontSize
-        field.Position = UDim2.fromOffset(0, captionHeight + 1)
-        field.Size = UDim2.new(1, 0, 0, height)
-        if slider then
-            field.Position = UDim2.fromOffset(0, captionHeight)
+        field.Position, field.Size = UDim2.fromOffset(0, top), UDim2.new(1, 0, 0, height)
+        if slider and field:FindFirstChildWhichIsA('Frame') then
+            local value = field:FindFirstChildWhichIsA('Frame'):FindFirstChildWhichIsA('TextLabel')
+            if value then value.TextSize = Library.UIFontSize end
             if sync_entry then
                 sync_entry(true)
             end
         end
         if control.SliderPair then
-            local pairHeight = 0
-            for _, child in ipairs(control.SliderPair:GetChildren()) do
-                if child:IsA('GuiObject') then
-                    pairHeight = math.max(pairHeight, child.Size.Y.Offset)
-                end
-            end
-            control.SliderPair.Size = UDim2.new(1, 0, 0, pairHeight)
+            Library:LayoutSliderPair(control.SliderPair)
         end
         if owner.Resize then
             owner:Resize()
@@ -11892,7 +11906,7 @@ do
     function BaseGroupbox.__index:AddButton(...)
         local result = originalButton(self, ...)
         if Library.WorkspaceEnabled then
-            local height = Library.ClassicEnabled and 22 or 30
+            local height = Library.ClassicEnabled and 20 or 30
             result.Outer.Name = 'ActionButton'
             result.Outer.Size = UDim2.new(1, 0, 0, height)
             Library:InsetRow(result.Outer)
@@ -12008,11 +12022,11 @@ do
     function BaseGroupbox.__index:AddLabel(text, wrap)
         local result = originalLabel(self, text, wrap)
         if Library.WorkspaceEnabled then
-            result.TextLabel.Size = UDim2.new(1, 0, 0, math.max(16, result.TextLabel.Size.Y.Offset))
+            result.TextLabel.Size = UDim2.new(1, 0, 0, math.max(15, result.TextLabel.Size.Y.Offset))
             local set = result.SetText
             result.SetText = function(item, value)
                 set(item, value)
-                item.TextLabel.Size = UDim2.new(1, 0, 0, math.max(16, item.TextLabel.Size.Y.Offset))
+                item.TextLabel.Size = UDim2.new(1, 0, 0, math.max(15, item.TextLabel.Size.Y.Offset))
                 self:Resize()
             end
             self:Resize()
@@ -12493,8 +12507,8 @@ function Library:CreateWindow(...)
     local innerBorder = frame('Frame', {
         Name = 'WindowInset',
         Parent = outer,
-        Position = UDim2.fromOffset(2, 2),
-        Size = UDim2.new(1, -4, 1, -4),
+        Position = UDim2.fromOffset(1, 1),
+        Size = UDim2.new(1, -2, 1, -2),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ZIndex = 2,
@@ -12525,7 +12539,7 @@ function Library:CreateWindow(...)
         end
         return object
     end
-    surface('MainSection', UDim2.fromOffset(8, 27), UDim2.new(1, -16, 1, -35), 'BackgroundColor', 2, true)
+    surface('MainSection', UDim2.fromOffset(8, 25), UDim2.new(1, -16, 1, -33), 'BackgroundColor', 2, true)
     window.Holder, window.ScaleObject = outer, Library:ApplyScaleTo(outer)
     Library.WindowHolder = outer
     if config.Center and not window.DockBottomRight then
@@ -12535,7 +12549,7 @@ function Library:CreateWindow(...)
     local header = frame('Frame', {
         Name = 'ClassicHeader',
         Parent = outer,
-        Position = UDim2.fromOffset(0, 2),
+        Position = UDim2.fromOffset(0, 1),
         Size = UDim2.new(1, 0, 0, 25),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -12555,16 +12569,12 @@ function Library:CreateWindow(...)
         Text = '',
         ZIndex = 10,
     })
-    local lens = frame('Frame', {
-        Parent = searchOuter, Position = UDim2.fromOffset(4, 4), Size = UDim2.fromOffset(8, 8),
-        BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 11,
-    })
-    frame('UICorner', { Parent = lens, CornerRadius = UDim.new(1, 0) })
-    local lensEdge = frame('UIStroke', { Parent = lens, Color = Library.FontColor, Thickness = 1.5 }, { Color = 'FontColor' })
-    local lensHandle = frame('Frame', {
-        Parent = searchOuter, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(14, 14),
-        Size = UDim2.fromOffset(6, 2), Rotation = 45, BackgroundColor3 = Library.FontColor, BorderSizePixel = 0, ZIndex = 11,
-    }, { BackgroundColor3 = 'FontColor' })
+    local lens = frame('ImageLabel', {
+        Name = 'SearchIcon', Parent = searchOuter, AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(16, 16),
+        BackgroundTransparency = 1, BorderSizePixel = 0, ScaleType = Enum.ScaleType.Fit,
+        Image = 'rbxassetid://10734943674', ImageColor3 = Library.FontColor, ZIndex = 11,
+    }, { ImageColor3 = 'FontColor' })
     local searchPanel = frame('Frame', {
         Name = 'SearchPanel', Parent = ScreenGui, Visible = false, Active = true,
         BackgroundColor3 = Library.BackgroundColor, BorderColor3 = Library.Black, BorderSizePixel = 1,
@@ -12610,9 +12620,12 @@ function Library:CreateWindow(...)
     Library:BindGameName(notice)
     notice.TextXAlignment = Enum.TextXAlignment.Right
     -- One row of tabs. `config.Tabs` lists them in order: { label, script tab, script tab... }.
-    local tabOrder, tabHost, tabHosts = {}, {}, {}
+    local tabOrder, tabHost, tabHosts, pageHostOf, hostRoots = {}, {}, {}, {}, {}
     for index, entry in ipairs(type(config.Tabs) == 'table' and config.Tabs or {}) do
         tabOrder[entry[1]] = index
+        for _, hosted in ipairs(entry.Pages or {}) do
+            pageHostOf[hosted] = entry[1]
+        end
         for position = 2, #entry do
             tabHost[tostring(entry[position]):lower()] = entry[1]
         end
@@ -12629,8 +12642,8 @@ function Library:CreateWindow(...)
     local nav = frame('ScrollingFrame', {
         Name = 'ClassicNavigation',
         Parent = outer,
-        Position = UDim2.fromOffset(16, 35),
-        Size = UDim2.new(1, -32, 0, 23),
+        Position = UDim2.fromOffset(17, 34),
+        Size = UDim2.new(1, -34, 0, 23),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         CanvasSize = UDim2.fromOffset(0, 0),
@@ -12677,10 +12690,10 @@ function Library:CreateWindow(...)
             BorderSizePixel = 1,
             AutoButtonColor = false,
             LayoutOrder = order,
-            Size = UDim2.fromOffset(60, 22),
+            Size = UDim2.fromOffset(60, 23),
             ZIndex = zindex,
         }, { BackgroundColor3 = 'BackgroundColor', BorderColor3 = 'OutlineColor' })
-        local caption = label(object, tostring(name), UDim2.fromOffset(0, 0), UDim2.new(1, 0, 1, -1), 12)
+        local caption = label(object, tostring(name), UDim2.fromOffset(0, 0), UDim2.new(1, 0, 1, -2), 12)
         caption.Name, caption.TextXAlignment, caption.ZIndex = 'NavigationLabel', Enum.TextXAlignment.Center, zindex + 1
         caption.TextTruncate = Enum.TextTruncate.None
         -- Covers the line under the open tab.
@@ -12705,7 +12718,7 @@ function Library:CreateWindow(...)
         return object, object.Blocker
     end
     -- Boxes that need several pages get a Linoria tabbox row inside their tab.
-    local function addPage(root, name, callback)
+    local function addPage(root, name, callback, order)
         local member = memberships[root]
         if not member.Bar then
             member.Bar = frame('Frame', {
@@ -12721,12 +12734,33 @@ function Library:CreateWindow(...)
             BackgroundColor3 = Library.AccentColor, BorderSizePixel = 0, ZIndex = 7,
         }, { BackgroundColor3 = 'AccentColor' })
         memberships[object] = { Parent = root, Callback = callback }
-        member.Pages[#member.Pages + 1] = object
+        object.LayoutOrder = order or 50
+        local at = #member.Pages + 1
+        while at > 1 and member.Pages[at - 1].LayoutOrder > object.LayoutOrder do
+            at -= 1
+        end
+        table.insert(member.Pages, at, object)
         for index, page in ipairs(member.Pages) do
             page.Position = UDim2.new((index - 1) / #member.Pages, index > 1 and -1 or 0, 0, 0)
             page.Size = UDim2.new(1 / #member.Pages, index > 1 and 1 or 0, 1, 0)
         end
         return object
+    end
+    local function hostRoot(name)
+        if not hostRoots[name] then
+            local root = makeNav(name, function()
+                if tabHosts[name] then
+                    tabHosts[name]:ShowTab()
+                end
+            end, tabOrder[name])
+            hostRoots[name] = { Root = root }
+            hostRoots[name].Page = addPage(root, 'general', function()
+                if tabHosts[name] then
+                    tabHosts[name]:ShowTab()
+                end
+            end, 1)
+        end
+        return hostRoots[name]
     end
     function window:SelectNavigationPage(object)
         local membership = memberships[object]
@@ -12769,7 +12803,7 @@ function Library:CreateWindow(...)
     local profileStatus = label(footer, '', UDim2.new(1, -180, 0, 0), UDim2.fromOffset(164, 32), 11)
     profileStatus.Visible = false
     profileStatus.TextXAlignment = Enum.TextXAlignment.Right
-    local body = surface('ClassicBody', UDim2.fromOffset(16, 56), UDim2.new(1, -32, 1, -72), 'MainColor', 3)
+    local body = surface('ClassicBody', UDim2.fromOffset(17, 56), UDim2.new(1, -34, 1, -73), 'MainColor', 3)
     pageBarHost = frame('Frame', {
         Name = 'PageBars', Parent = body, Position = UDim2.fromOffset(7, 7), Size = UDim2.new(1, -14, 0, 22),
         BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 4,
@@ -12859,18 +12893,17 @@ function Library:CreateWindow(...)
             refresh()
         end
     end
-    local toolsRoot
-    toolsRoot = makeNav('tools', function()
+    local toolsRoot = pageHostOf.tools and hostRoot(pageHostOf.tools).Root or makeNav('tools', function()
         if not window.CustomPanel then
             window:ShowUtility(window.LastTool or 'Players')
         end
     end, tabOrder.tools or 90)
     for _, kind in ipairs({ 'Players', 'Servers', 'Executor' }) do
-        local object = addPage(toolsRoot, kind, function()
+        local object = addPage(toolsRoot, kind:lower(), function()
             if window.CustomPanel ~= kind then
                 window:ShowUtility(kind)
             end
-        end)
+        end, 90)
         window.FooterButtons[kind] = { Outer = object, Inner = object }
     end
     function Library:ShowToolbarPanel(kind)
@@ -13229,9 +13262,8 @@ function Library:CreateWindow(...)
     end
     Library:BindPopupPosition(searchOuter, searchPanel, positionResults)
     local function tintLens(name)
-        lensEdge.Color, lensHandle.BackgroundColor3 = Library[name], Library[name]
-        Library.RegistryMap[lensEdge].Properties.Color = name
-        Library.RegistryMap[lensHandle].Properties.BackgroundColor3 = name
+        lens.ImageColor3 = Library[name]
+        Library.RegistryMap[lens].Properties.ImageColor3 = name
     end
     local function closeSearch()
         searchPanel.Visible = false
@@ -13462,10 +13494,16 @@ function Library:CreateWindow(...)
         }
         tab.TabFrame, tab.LeftSide, tab.RightSide, tab.Scroll = page, left, right, leftScroll
         tab.LeftScroll, tab.RightScroll = leftScroll, rightScroll
-        local navButton, marker = makeNav(name, function()
-            tab:ShowTab()
-        end, tabOrder[name] or 50 + tab.Sequence)
-        tab.TabButton, tab.TextLabel, tab.Blocker = navButton, navButton:FindFirstChild('NavigationLabel'), marker
+        local navButton, navPage
+        local hosted = pageHostOf[name] and hostRoot(pageHostOf[name]) or hostRoots[name]
+        if hosted then
+            navButton, navPage = hosted.Root, hosted.Page
+        else
+            navButton = makeNav(name, function()
+                tab:ShowTab()
+            end, tabOrder[name] or 50 + tab.Sequence)
+        end
+        tab.TabButton, tab.TextLabel, tab.Blocker = navButton, navButton:FindFirstChild('NavigationLabel'), navButton:FindFirstChild('Blocker')
         function tab.Resize()
             local self = tab
             if Library:DeferStartupLayout(self) then
@@ -13529,7 +13567,7 @@ function Library:CreateWindow(...)
             window.ActiveTab, window.LastTab = self, self
             page.Visible = true
             Library:RefreshVisiblePlayerDropdowns()
-            window:SelectNavigationPage(navButton)
+            window:SelectNavigationPage(navPage or navButton)
             if window.RefreshTabLayout then
                 window.RefreshTabLayout()
             end
@@ -13546,7 +13584,9 @@ function Library:CreateWindow(...)
             selectNav(navButton, false)
         end
         function tab:SetLayoutOrder(order)
-            navButton.LayoutOrder = order
+            if not hosted then
+                navButton.LayoutOrder = order
+            end
         end
         local function group(name, parent, box, source)
             local section: { [string]: any } = {
@@ -13592,7 +13632,7 @@ function Library:CreateWindow(...)
                 ZIndex = 5,
             }, { BackgroundColor3 = 'AccentColor' })
             local sectionLabel =
-                label(holder, tostring(name):lower(), UDim2.fromOffset(6, 3), UDim2.new(1, -12, 0, 18), 12)
+                label(holder, tostring(name):lower(), UDim2.fromOffset(10, 3), UDim2.new(1, -12, 0, 18), 12)
             sectionLabel.AnchorPoint, sectionLabel.TextXAlignment = Vector2.zero, Enum.TextXAlignment.Center
             sectionLabel.BackgroundTransparency, sectionLabel.Visible = 1, not plain
             if plain then
@@ -13605,8 +13645,8 @@ function Library:CreateWindow(...)
             chroma.Position, chroma.Visible = UDim2.new(1, -34, 0, 5), false
             local container = frame('Frame', {
                 Parent = holder,
-                Position = UDim2.fromOffset(6, 21),
-                Size = UDim2.new(1, -12, 0, 0),
+                Position = UDim2.fromOffset(5, 21),
+                Size = UDim2.new(1, -10, 0, 0),
                 BackgroundTransparency = 1,
                 ZIndex = 5,
             })
@@ -13622,10 +13662,10 @@ function Library:CreateWindow(...)
                 sectionLabel.Size = UDim2.new(1, -12 - (self.HeaderActionsWidth or 0), 0, math.max(16, Library.UIFontSize + 3))
                 sectionLabel.TextSize = Library.UIFontSize
                 Library:FitText(sectionLabel, sectionLabel.Size.X.Offset, 8)
-                local headerHeight = plain and (self.HeaderActions and 22 or 3) or math.max(21, Library.UIFontSize + 9)
-                container.Position = UDim2.fromOffset(6, headerHeight)
+                local headerHeight = plain and (self.HeaderActions and 23 or 4) or math.max(24, Library.UIFontSize + 10)
+                container.Position = UDim2.fromOffset(5, headerHeight)
                 local height = Library:MeasureRows(container)
-                container.Size, holder.Size = UDim2.new(1, -12, 0, height), UDim2.new(1, 0, 0, height + headerHeight + (plain and 5 or 7))
+                container.Size, holder.Size = UDim2.new(1, -10, 0, height), UDim2.new(1, 0, 0, height + headerHeight + 8)
                 if box then
                     box:Resize()
                 else
@@ -13811,7 +13851,7 @@ function Library:CreateWindow(...)
                 self.Header = frame('ScrollingFrame', {
                     Name = tostring(info.Name or 'sections') .. ' tabs',
                     Parent = self.Container,
-                    Size = UDim2.new(1, 0, 0, 19),
+                    Size = UDim2.new(1, 0, 0, 18),
                     ClipsDescendants = false,
                     BackgroundTransparency = 1,
                     BorderSizePixel = 0,
@@ -13984,7 +14024,7 @@ function Library:CreateWindow(...)
         for _, name in ipairs({ 'skins', 'shop', 'loadout', 'avatar' }) do
             buttons[name] = addPage(tab.TabButton, name, function()
                 window:SelectItemWorkspace(name)
-            end)
+            end, 20)
         end
         self:SelectItemWorkspace('skins', true)
         if previous then
@@ -14067,9 +14107,9 @@ function Library:CreateWindow(...)
             widths[object] = math.ceil(select(1, Library:GetTextBounds(caption.Text, caption.Font, caption.TextSize)))
             total += widths[object] - 1
         end
-        local padding = math.clamp(math.floor((width - 37 - total) / math.max(1, #roots)), 2, 12)
+        local padding = math.clamp(math.floor((width - 39 - #roots - total) / math.max(1, #roots)), 2, 13)
         for object, textWidth in pairs(widths) do
-            object.Size = UDim2.fromOffset(textWidth + padding, 22)
+            object.Size = UDim2.fromOffset(textWidth + padding + (object.LayoutOrder > 1 and 1 or 0), 23)
         end
         updateCanvas(nav, navLayout)
         weaponList.CanvasSize = UDim2.fromOffset(0, weaponLayout.AbsoluteContentSize.Y / scale + 4)
