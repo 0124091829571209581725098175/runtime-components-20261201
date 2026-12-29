@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 125
+Library.PhowgRevision = 126
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -1159,9 +1159,13 @@ function Library:LayoutSliderPair(pair)
     local room, fits = (width > 0 and width or 278) / 2 - 2, true
     for _, slider in ipairs(sliders) do
         local suffix = tostring(slider.Suffix or '')
-        local decimals = slider.Max - slider.Min < 10 and (slider.Rounding or 0) > 0 and '.00' or ''
-        local value = slider.Max .. decimals .. suffix .. '/' .. slider.Max .. suffix
-        for _, text in ipairs({ slider.Text or '', value }) do
+        local decimals = slider.Type == 'Slider' and slider.Max - slider.Min < 10 and (slider.Rounding or 0) > 0 and '.00' or ''
+        if slider.Type ~= 'Slider' then
+            fits = fits and self:GetTextBounds(slider.PairText or '', self.Font, self.UIFontSize) <= room - 4
+            continue
+        end
+        for _, limit in ipairs({ slider.Min, slider.Max }) do
+            local text = (slider.Text or '') .. ': ' .. limit .. decimals .. suffix
             fits = fits and self:GetTextBounds(text, self.Font, self.UIFontSize) <= room - 4
         end
     end
@@ -1925,26 +1929,29 @@ function Library:DropdownSearchMatches(values, query, labelForValue, batch)
     return ordered, chosen
 end
 
-function Library:ScoreSearch(query, label, path, id)
-    query = tostring(query or ''):lower():match('^%s*(.-)%s*$')
-    if query == '' then return 0 end
+function Library:SearchTokens(query)
     local tokens = {}
-    for token in query:gmatch('%S+') do tokens[#tokens + 1] = token end
-    if #tokens == 0 then return 0 end
-    local label_text, path_text, id_text =
-        tostring(label or ''):lower(), tostring(path or ''):lower(), tostring(id or ''):lower()
+    for token in tostring(query or ''):lower():gmatch('%S+') do tokens[#tokens + 1] = token end
+    return tokens
+end
+-- The texts must already be lowercase.
+function Library:ScoreTokens(tokens, label, path, id)
     local total = 0
     for _, token in ipairs(tokens) do
-        local best = search_token_score(token, label_text)
+        local best = search_token_score(token, label)
         if best then best = best * 3 end
-        local path_score = search_token_score(token, path_text)
+        local path_score = search_token_score(token, path)
         if path_score and (not best or path_score > best) then best = path_score end
-        local id_score = search_token_score(token, id_text)
+        local id_score = search_token_score(token, id)
         if id_score and (not best or id_score > best) then best = id_score end
         if not best then return nil end
         total = total + best
     end
     return total
+end
+function Library:ScoreSearch(query, label, path, id)
+    return self:ScoreTokens(self:SearchTokens(query),
+        tostring(label or ''):lower(), tostring(path or ''):lower(), tostring(id or ''):lower())
 end
 
 function Library:UpdateDependencyBoxes(control)
@@ -3839,6 +3846,8 @@ do
             ZIndex = 8,
             Parent = PickInner,
         })
+        Library.BaseTextSizes[DisplayLabel] = 11
+        DisplayLabel.TextSize = Library.UIFontSize - 1
         DisplayLabel.TextWrapped = false
         ToggleLabel.ClipsDescendants = false
         local function ResizeChip()
@@ -3847,7 +3856,7 @@ do
                 Text = 'None'
             end
             local Width = Library:GetTextBounds(Text, DisplayLabel.Font, DisplayLabel.TextSize)
-            PickOuter.Size = UDim2.new(0, math.clamp(math.ceil(Width) + 10, 28, 96), 0, 15)
+            PickOuter.Size = UDim2.new(0, math.clamp(math.ceil(Width) + 2, 28, 96), 0, 15)
         end
         DisplayLabel:GetPropertyChangedSignal('Text'):Connect(ResizeChip)
         DisplayLabel:GetPropertyChangedSignal('Font'):Connect(ResizeChip)
@@ -3972,6 +3981,8 @@ Library:AddToRegistry(KeyState, { BackgroundColor3 = 'AccentColor' })
                 ZIndex = 16,
                 Parent = ModeSelectInner,
             })
+            Library.BaseTextSizes[Label] = 11
+            Label.TextSize = Library.UIFontSize - 1
 
             function ModeButton:Select()
                 for _, Button in next, ModeButtons do
@@ -5302,6 +5313,7 @@ do
         assert(Info.Rounding, 'AddSlider: Missing rounding value.')
 
         Info.Text = tostring(Info.Text):lower()
+        if Library.ClassicEnabled then Info.Compact = true end
         local suffix = tostring(Info.Suffix or '')
         local preciseInput = suffix:find('%', 1, true) or suffix:find('px', 1, true)
             or suffix:find('studs', 1, true) or suffix:find('\u{00B0}', 1, true)
@@ -6401,7 +6413,9 @@ do
 
         -- Pair a second dropdown beside this one (two half-width dropdowns on one row).
         function Dropdown:AddDropdown(Idx2, Info2)
-            return Library:PairSliderRows(Dropdown, Groupbox:AddDropdown(Idx2, Info2))
+            local Second = Groupbox:AddDropdown(Idx2, Info2)
+            Dropdown.PairText, Second.PairText = Info.Text, Info2.Text
+            return Library:PairSliderRows(Dropdown, Second)
         end
 
         return Dropdown
@@ -7921,6 +7935,17 @@ function Library:SetNotificationBar(enabled)
     self.NotificationBar = enabled == true
     self:RefreshNotifications()
 end
+Library.NotificationBarSide, Library.NotificationFrom = 'left', 'automatic'
+local SIDES = { left = true, right = true, top = true, bottom = true }
+function Library:SetNotificationBarSide(side)
+    self.NotificationBarSide = SIDES[side] and side or 'left'
+    self:RefreshNotifications()
+end
+-- 'automatic' opens from the screen edge the notifications sit at.
+function Library:SetNotificationFrom(side)
+    self.NotificationFrom = SIDES[side] and side or 'automatic'
+    self:RefreshNotifications()
+end
 function Library:SetNotificationSpeed(seconds)
     self.NotificationSpeed = math.clamp(finite(seconds) or 0.4, 0, 2)
 end
@@ -7953,6 +7978,10 @@ function Library:ReflowNotifications()
     local maxHeight = math.max(40, (screen.Y - margin - 16) / scale)
     local left, right = position:find('Left', 1, true), position:find('Right', 1, true)
     local side = left and 0 or right and 1 or 0.5
+    local from = self.NotificationFrom
+    if not SIDES[from] then
+        from = left and 'left' or right and 'right' or top and 'top' or 'bottom'
+    end
     local area, layout = self.NotificationArea, self.NotificationLayout
     area.AnchorPoint = Vector2.new(side, top and 0 or 1)
     area.Position = UDim2.new(side, 0, top and 0 or 1, top and margin or -margin)
@@ -8003,8 +8032,7 @@ function Library:ReflowNotifications()
                 local body = size + 7
                 local height = body + (hasProgress and 4 or 0) + (entry.Actions and 28 or 0)
                 entry.Frame.Size = UDim2.fromOffset(width, height)
-                entry.Content.Size = UDim2.fromOffset(width, height)
-                entry.Label.Size = UDim2.new(1, 4 - extra, 0, body)
+                entry.Label.Size = UDim2.fromOffset(width + 4 - extra, body)
                 entry.Track.Visible = hasProgress
                 entry.Track.Position = UDim2.fromOffset(6, body - 1)
                 if entry.Actions then
@@ -8012,13 +8040,21 @@ function Library:ReflowNotifications()
                 end
                 entry.Shade.BackgroundTransparency = self.NotificationTransparency
                 entry.Ring.Transparency, entry.Outline.Transparency = self.NotificationTransparency, self.NotificationTransparency
+                local side = self.NotificationBarSide
+                local across = side == 'top' or side == 'bottom'
                 entry.Bar.Visible = self.NotificationBar
+                entry.Bar.Size = across and UDim2.new(1, 0, 0, 2) or UDim2.new(0, 2, 1, 0)
+                entry.Bar.Position = side == 'right' and UDim2.new(1, -2, 0, 0)
+                    or side == 'bottom' and UDim2.new(0, 0, 1, -2) or UDim2.fromOffset(0, 0)
                 entry.Height, entry.LayoutWidth, entry.MeasuredFont, entry.Dirty =
                     height, maxWidth, entry.Label.FontFace, false
             end
-            if entry.Side ~= side and not entry.Closing then
-                entry.Side = side
-                entry.Clip.AnchorPoint, entry.Clip.Position = Vector2.new(side, 0), UDim2.fromScale(side, 0)
+            if entry.From ~= from and not entry.Closing then
+                entry.From = from
+                local x, y = from == 'right' and 1 or 0, from == 'bottom' and 1 or 0
+                entry.Hidden = (from == 'left' or from == 'right') and UDim2.fromScale(0, 1) or UDim2.fromScale(1, 0)
+                entry.Clip.AnchorPoint, entry.Clip.Position = Vector2.new(x, y), UDim2.fromScale(x, y)
+                if not entry.Introduced then entry.Clip.Size = entry.Hidden end
             end
             if hasProgress then
                 entry.Fill.Size = UDim2.fromScale(entry.Fraction, 1)
@@ -8062,7 +8098,7 @@ function Library:BuildNotification(Text, _, CanDismiss, WithActions, Priority, P
         LayoutOrder = entry.Priority and -entry.Order or entry.Order,
     })
     local clip = self:Create('Frame', {
-        Name = 'Notification',
+        Name = 'NotifyOuter',
         Parent = holder,
         Size = UDim2.fromScale(0, 1),
         BackgroundTransparency = 1,
@@ -8070,24 +8106,15 @@ function Library:BuildNotification(Text, _, CanDismiss, WithActions, Priority, P
         ClipsDescendants = true,
         ZIndex = 100,
     })
-    local outer = self:Create('Frame', {
-        Name = 'NotifyOuter',
-        Parent = clip,
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        ZIndex = 100,
-    })
-    entry.Frame, entry.Clip, entry.Content = holder, clip, outer
-    local ring = self:Create('Frame', {
-        Name = 'NotifyInner', Parent = outer, BackgroundTransparency = 1, BorderSizePixel = 0,
-        Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), ZIndex = 101,
-    })
+    -- The black edge sits outside the box and the outline just inside it, so both can fade with the box.
+    local outer = clip
+    entry.Frame, entry.Clip = holder, clip
     entry.Ring = self:Create('UIStroke', {
-        Parent = ring, Color = self.Black, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Parent = clip, Color = self.Black, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     })
     entry.Shade = self:Create('Frame', {
-        Name = 'InnerFrame', Parent = outer, BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
-        Position = UDim2.fromOffset(2, 2), Size = UDim2.new(1, -4, 1, -4), ZIndex = 102,
+        Name = 'InnerFrame', Parent = clip, BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
+        Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), ZIndex = 102,
     })
     entry.Outline = self:Create('UIStroke', {
         Parent = entry.Shade, Color = self.OutlineColor, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
@@ -8101,13 +8128,13 @@ function Library:BuildNotification(Text, _, CanDismiss, WithActions, Priority, P
     entry.Bar = self:Create('Frame', {
         Name = 'LeftColor', Parent = outer, BorderSizePixel = 0,
         BackgroundColor3 = entry.Priority and Color3.fromRGB(255, 185, 75) or self.AccentColor,
-        Size = UDim2.new(0, 3, 1, 0), ZIndex = 104,
+        Size = UDim2.new(0, 2, 1, 0), ZIndex = 104,
     })
     if not entry.Priority then self:AddToRegistry(entry.Bar, { BackgroundColor3 = 'AccentColor' }, true) end
     entry.Label = self:CreateLabel({
         Name = 'Message',
         Parent = outer,
-        Position = UDim2.fromOffset(7, 0),
+        Position = UDim2.fromOffset(6, 0),
         TextSize = 14,
         TextWrapped = false,
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -8158,7 +8185,7 @@ function Library:BuildNotification(Text, _, CanDismiss, WithActions, Priority, P
     function entry:Animate(show)
         if self.Closed or not outer.Parent then return end
         if self.Tween then self.Tween:Cancel(); self.Tween = nil end
-        local goal = UDim2.fromScale(show and 1 or 0, 1)
+        local goal = show and UDim2.fromScale(1, 1) or self.Hidden or UDim2.fromScale(0, 1)
         if Library.ReducedMotion or Library.NotificationSpeed <= 0 or not holder.Visible then
             clip.Size = goal
             return
@@ -8282,6 +8309,12 @@ function Library:BuildNotificationSettings(tab)
         Default = self.NotificationPosition,
         Callback = function(value) Library:SetNotificationPosition(value) end,
     })
+    box:AddDropdown('NotificationFrom', {
+        Text = 'appear from',
+        Values = { 'automatic', 'left', 'right', 'top', 'bottom' },
+        Default = self.NotificationFrom,
+        Callback = function(value) Library:SetNotificationFrom(value) end,
+    })
     -- Toggles always start off and are set after they exist, like the other default-on settings.
     local clipping = box:AddToggle('NotificationClip', {
         Text = 'clipping',
@@ -8293,9 +8326,13 @@ function Library:BuildNotificationSettings(tab)
         Callback = function(value) Library:SetNotificationLimit(value) end,
     })
     depends:SetupDependencies({ { clipping, true } })
-    box:AddToggle('NotificationBar', {
+    local bar = box:AddToggle('NotificationBar', {
         Text = 'side bar',
         Callback = function(value) Library:SetNotificationBar(value) end,
+    })
+    bar:AddDropdown('NotificationBarSide', {
+        Text = 'side', Values = { 'left', 'right', 'top', 'bottom' }, Default = self.NotificationBarSide,
+        Callback = function(value) Library:SetNotificationBarSide(value) end,
     })
     box:AddSlider('NotificationTransparency', {
         Text = 'transparency', Default = 0, Min = 0, Max = 100, Rounding = 0, Suffix = '%',
@@ -11541,7 +11578,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
                 break
             end
         end
-    elseif not caption then
+    elseif not caption and control.Type ~= 'Slider' then
         local previous
         for _, child in ipairs(container:GetChildren()) do
             if child == anchor then
@@ -11573,7 +11610,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         Size = UDim2.new(1, 0, 0, 28),
         ZIndex = 5,
     })
-    if not caption then
+    if not caption and control.Type ~= 'Slider' then
         caption = self:CreateLabel({
             Text = text or '',
             TextSize = 14,
@@ -11581,8 +11618,10 @@ function Library:FormatClassicControl(control, owner, text, anchor)
             ZIndex = 6,
         })
     end
-    caption.Parent, caption.TextTruncate, caption.TextYAlignment =
-        row, Enum.TextTruncate.AtEnd, Enum.TextYAlignment.Center
+    if caption then
+        caption.Parent, caption.TextTruncate, caption.TextYAlignment =
+            row, Enum.TextTruncate.AtEnd, Enum.TextYAlignment.Center
+    end
     field.Parent, field.AnchorPoint = row, Vector2.zero
     field.BackgroundColor3, field.BackgroundTransparency = self.Black, searchList and 1 or 0
     control.WorkspaceStyled, control.WorkspaceRow = true, row
@@ -11619,7 +11658,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         self:AddToRegistry(editorStroke, { Color = 'AccentColor' })
         self:Create('UICorner', { Parent = entry, CornerRadius = UDim.new(0, 0) })
         sync_entry = function(force)
-            local text = tostring(control.Value) .. control.Suffix .. '/' .. tostring(control.Max) .. control.Suffix
+            local text = display and display.Text or tostring(control.Value) .. control.Suffix
             if not force and entry.Text == text then
                 return
             end
@@ -11702,13 +11741,15 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         local grow = Library.UIFontSize - 14
         local input = control.Type == 'Input'
         local captionHeight = (input and 15 or 10) + grow
-        local top = captionHeight + (input and 1 or 3)
+        local top = caption and captionHeight + (input and 1 or 3) or 0
         local height = searchList and (control.ClassicListHeight or 120) or (slider and 13 or 20) + math.max(0, grow)
         row.Size = UDim2.new(control.SliderPair and row.Size.X.Scale or 1, control.SliderPair and row.Size.X.Offset or 0,
             0, top + height + (slider and 1 or 0))
-        caption.TextYAlignment = input and Enum.TextYAlignment.Center or Enum.TextYAlignment.Bottom
-        caption.Position, caption.Size, caption.TextSize =
-            UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, captionHeight), Library.UIFontSize
+        if caption then
+            caption.TextYAlignment = input and Enum.TextYAlignment.Center or Enum.TextYAlignment.Bottom
+            caption.Position, caption.Size, caption.TextSize =
+                UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, captionHeight), Library.UIFontSize
+        end
         field.Position, field.Size = UDim2.fromOffset(0, top), UDim2.new(1, 0, 0, height)
         if slider and field:FindFirstChildWhichIsA('Frame') then
             local value = field:FindFirstChildWhichIsA('Frame'):FindFirstChildWhichIsA('TextLabel')
@@ -13261,6 +13302,7 @@ function Library:CreateWindow(...)
         )
     end
     Library:BindPopupPosition(searchOuter, searchPanel, positionResults)
+    local searchRevision, searchQuery, searchMatches, searchRows, searchNote = 0, '', {}, {}, nil
     local function tintLens(name)
         lens.ImageColor3 = Library[name]
         Library.RegistryMap[lens].Properties.ImageColor3 = name
@@ -13277,6 +13319,8 @@ function Library:CreateWindow(...)
     function window.OpenSearch()
         Library:ClosePopups()
         results.CanvasSize = UDim2.fromOffset(0, 0)
+        for _, row in ipairs(searchRows) do row.Button.Visible = false end
+        searchNote.Visible, searchQuery = false, ''
         searchPanel.Visible, Library.OpenedFrames[searchPanel] = true, true
         tintLens('AccentColor')
         positionResults()
@@ -13293,78 +13337,82 @@ function Library:CreateWindow(...)
     searchOuter.MouseLeave:Connect(function()
         if not searchPanel.Visible then tintLens('FontColor') end
     end)
-    local searchRevision = 0
-    local function updateSearch()
-        for _, child in ipairs(results:GetChildren()) do
-            if child:IsA('GuiObject') then
-                child:Destroy()
-            end
-        end
-        local query = search.Text:lower():match('^%s*(.-)%s*$')
-        if query == '' or not searchPanel.Visible or not Library.MainVisible then
-            results.CanvasSize = UDim2.fromOffset(0, 0)
-            positionResults()
-            return
-        end
-        local matches = {}
-        for index, entry in pairs(Library.ControlRegistry) do
-            local tab = tostring(entry.Tab and entry.Tab.Name or '')
-            local group = tostring(entry.Group and entry.Group.Name or '')
-            local name = tostring(entry.Label or '')
-            local path = tab .. ' > ' .. group:lower()
-            local score = entry.Searchable ~= false and Library:ScoreSearch(query, name, path, tostring(index))
-            if score then
-                matches[#matches + 1] = {
-                    Index = index,
-                    Score = score,
-                    Text = path .. ' / ' .. name,
-                    Label = name,
-                    Path = path,
-                }
-            end
-        end
-        table.sort(matches, function(a, b)
-            if a.Score ~= b.Score then return a.Score > b.Score end
-            if a.Label ~= b.Label then return a.Label < b.Label end
-            return tostring(a.Index) < tostring(b.Index)
+    searchNote = label(results, '', UDim2.fromOffset(0, 0), UDim2.new(1, -5, 0, 24), 14)
+    searchNote.ZIndex, searchNote.LayoutOrder, searchNote.Visible = 303, 1000, false
+    searchNote.TextXAlignment = Enum.TextXAlignment.Center
+    local function searchRow(position)
+        local row = searchRows[position]
+        if row then return row end
+        local hit = frame('TextButton', {
+            Name = 'SearchResult', Parent = results, LayoutOrder = position, Text = '', AutoButtonColor = false,
+            Size = UDim2.new(1, -5, 0, 36), BackgroundColor3 = Library.MainColor, BackgroundTransparency = 1,
+            BorderSizePixel = 0, ZIndex = 302, Visible = false,
+        }, { BackgroundColor3 = 'MainColor' })
+        row = { Button = hit }
+        row.Name = label(hit, '', UDim2.fromOffset(5, 2), UDim2.new(1, -10, 0, 17), 14)
+        row.Name.Name, row.Name.ZIndex = 'SettingName', 303
+        row.Path = label(hit, '', UDim2.fromOffset(5, 18), UDim2.new(1, -10, 0, 15), 12)
+        row.Path.Name, row.Path.ZIndex, row.Path.TextTransparency = 'SettingPath', 303, 0.4
+        hit.Activated:Connect(function()
+            local index = row.Index
+            closeSearch()
+            Library:JumpToControl(index)
         end)
-        local best = matches[1] and matches[1].Score or 0
-        while #matches > 1 and matches[#matches].Score < best * 0.2 do
-            matches[#matches] = nil
-        end
-        for i = 1, math.min(#matches, 40) do
-            local entry = matches[i]
-            local hit = frame('TextButton', {
-                Name = tostring(entry.Index), Parent = results, LayoutOrder = i, Text = '', AutoButtonColor = false,
-                Size = UDim2.new(1, -5, 0, 36), BackgroundColor3 = Library.MainColor, BackgroundTransparency = 1,
-                BorderSizePixel = 0, ZIndex = 302,
-            }, { BackgroundColor3 = 'MainColor' })
-            hit.Activated:Connect(function()
-                closeSearch()
-                Library:JumpToControl(entry.Index)
+        hit.MouseEnter:Connect(function()
+            hit.BackgroundTransparency, row.Name.TextColor3 = 0, Library.AccentColor
+        end)
+        hit.MouseLeave:Connect(function()
+            hit.BackgroundTransparency, row.Name.TextColor3 = 1, Library.FontColor
+        end)
+        searchRows[position] = row
+        return row
+    end
+    local function updateSearch()
+        local query = search.Text:lower():match('^%s*(.-)%s*$')
+        if not searchPanel.Visible or not Library.MainVisible then query = '' end
+        if query == searchQuery and query ~= '' then return end
+        searchQuery = query
+        table.clear(searchMatches)
+        local tokens = Library:SearchTokens(query)
+        if #tokens > 0 then
+            for index, entry in pairs(Library.ControlRegistry) do
+                if entry.Searchable ~= false then
+                    if not entry.SearchPath then
+                        local tab, group = entry.Tab and entry.Tab.Name or '', entry.Group and entry.Group.Name or ''
+                        entry.SearchPath = (tostring(tab) .. ' > ' .. tostring(group)):lower()
+                        entry.SearchId = tostring(index):lower()
+                    end
+                    local score = Library:ScoreTokens(tokens, entry.Label, entry.SearchPath, entry.SearchId)
+                    if score then
+                        searchMatches[#searchMatches + 1] = { Index = index, Score = score, Entry = entry }
+                    end
+                end
+            end
+            table.sort(searchMatches, function(a, b)
+                if a.Score ~= b.Score then return a.Score > b.Score end
+                if a.Entry.Label ~= b.Entry.Label then return a.Entry.Label < b.Entry.Label end
+                return a.Entry.SearchId < b.Entry.SearchId
             end)
-            local settingName = label(hit, entry.Label, UDim2.fromOffset(5, 2), UDim2.new(1, -10, 0, 17), 14)
-            settingName.Name, settingName.ZIndex = 'SettingName', 303
-            local path = label(hit, entry.Path, UDim2.fromOffset(5, 18), UDim2.new(1, -10, 0, 15), 12)
-            path.Name, path.ZIndex, path.TextTransparency = 'SettingPath', 303, 0.4
-            hit.MouseEnter:Connect(function()
-                hit.BackgroundTransparency, settingName.TextColor3 = 0, Library.AccentColor
-            end)
-            hit.MouseLeave:Connect(function()
-                hit.BackgroundTransparency, settingName.TextColor3 = 1, Library.FontColor
-            end)
+            local best = searchMatches[1] and searchMatches[1].Score or 0
+            while #searchMatches > 1 and searchMatches[#searchMatches].Score < best * 0.2 do
+                searchMatches[#searchMatches] = nil
+            end
         end
-        if #matches > 40 then
-            local more = label(results, '+' .. (#matches - 40) .. ' more, refine the search',
-                UDim2.fromOffset(0, 0), UDim2.new(1, -5, 0, 24), 12)
-            more.ZIndex, more.TextTransparency, more.LayoutOrder = 303, 0.35, 41
+        local shown = math.min(#searchMatches, 40)
+        for position = 1, math.max(shown, #searchRows) do
+            local match = position <= shown and searchMatches[position]
+            local row = match and searchRow(position) or searchRows[position]
+            if match and row.Index ~= match.Index then
+                row.Index, row.Name.Text, row.Path.Text = match.Index, match.Entry.Label, match.Entry.SearchPath
+            end
+            if row.Button.Visible ~= (match ~= false) then row.Button.Visible = match ~= false end
         end
-        if #matches == 0 then
-            local empty = label(results, 'nothing found', UDim2.fromOffset(0, 0), UDim2.new(1, -5, 0, 24), 14)
-            empty.ZIndex, empty.TextXAlignment = 303, Enum.TextXAlignment.Center
+        local more = #searchMatches - shown
+        searchNote.Visible = query ~= '' and (more > 0 or shown == 0)
+        if searchNote.Visible then
+            searchNote.Text = more > 0 and '+' .. more .. ' more, refine the search' or 'nothing found'
         end
-        local shown = math.min(#matches, 40)
-        results.CanvasSize = UDim2.fromOffset(0, math.max(24, shown * 36 + (#matches > 40 and 24 or 0)))
+        results.CanvasSize = UDim2.fromOffset(0, shown * 36 + (searchNote.Visible and 24 or 0))
         results.CanvasPosition = Vector2.zero
         positionResults()
     end
@@ -13381,18 +13429,10 @@ function Library:CreateWindow(...)
     search.FocusLost:Connect(function(entered)
         if not entered or not searchPanel.Visible then return end
         updateSearch()
-        local first
-        for _, child in ipairs(results:GetChildren()) do
-            if child:IsA('TextButton') and child.LayoutOrder == 1 then first = child.Name end
-        end
+        local first = searchMatches[1]
         if first then
-            for index in pairs(Library.ControlRegistry) do
-                if tostring(index) == first then
-                    closeSearch()
-                    Library:JumpToControl(index)
-                    break
-                end
-            end
+            closeSearch()
+            Library:JumpToControl(first.Index)
         end
     end)
     function window:SetWindowTitle(value)
@@ -13411,7 +13451,8 @@ function Library:CreateWindow(...)
     end
     local function updateCanvas(scroll, layout)
         local scale = math.max(Library.UIScale or 1, 0.01)
-        scroll.CanvasSize = UDim2.fromOffset(layout.AbsoluteContentSize.X / scale + 4, 0)
+        local wide = layout.AbsoluteContentSize.X / scale
+        scroll.CanvasSize = UDim2.fromOffset(wide > scroll.AbsoluteSize.X / scale + 1 and wide + 4 or 0, 0)
     end
     navLayout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
         updateCanvas(nav, navLayout)
@@ -13979,10 +14020,10 @@ function Library:CreateWindow(...)
         loadout.Holder:GetPropertyChangedSignal('Size'):Connect(function()
             tab:Resize()
         end)
-        local avatars = avatar.Holder and { avatar } or avatar
+        local avatars = avatar and (avatar.Holder and { avatar } or avatar) or nil
         local pages = { skins = { preview, skins }, shop = { shop }, loadout = { loadout }, avatar = avatars }
         local all = { preview, skins, shop, loadout }
-        for _, group in ipairs(avatars) do all[#all + 1] = group end
+        for _, group in ipairs(avatars or {}) do all[#all + 1] = group end
         local buttons = {}
         tab.ItemPage = 'skins'
         for index, entry in pairs(Library.ControlRegistry) do
@@ -14021,7 +14062,7 @@ function Library:CreateWindow(...)
             end
             tab:Resize()
         end
-        for _, name in ipairs({ 'skins', 'shop', 'loadout', 'avatar' }) do
+        for _, name in ipairs(avatars and { 'skins', 'shop', 'loadout', 'avatar' } or { 'skins', 'shop', 'loadout' }) do
             buttons[name] = addPage(tab.TabButton, name, function()
                 window:SelectItemWorkspace(name)
             end, 20)
@@ -14100,16 +14141,19 @@ function Library:CreateWindow(...)
         footer.Visible = false
         profileStatus.Visible = false
         fitGameName()
-        -- Every tab is as wide as its name plus 12, like Linoria. Tight windows trim that padding.
-        local widths, total = {}, 0
-        for _, object in ipairs(roots) do
+        -- Tabs share the whole row: every name gets the same padding and the spare pixels go to the first tabs.
+        local ordered, spare = table.clone(roots), width - 34 + #roots - 1
+        table.sort(ordered, function(a, b) return a.LayoutOrder < b.LayoutOrder end)
+        local widths = {}
+        for index, object in ipairs(ordered) do
             local caption = object.NavigationLabel
-            widths[object] = math.ceil(select(1, Library:GetTextBounds(caption.Text, caption.Font, caption.TextSize)))
-            total += widths[object] - 1
+            widths[index] = math.ceil(select(1, Library:GetTextBounds(caption.Text, caption.Font, caption.TextSize)))
+            spare -= widths[index]
         end
-        local padding = math.clamp(math.floor((width - 39 - #roots - total) / math.max(1, #roots)), 2, 13)
-        for object, textWidth in pairs(widths) do
-            object.Size = UDim2.fromOffset(textWidth + padding + (object.LayoutOrder > 1 and 1 or 0), 23)
+        spare = math.max(spare, 4 * #ordered)
+        local padding = math.floor(spare / math.max(1, #ordered))
+        for index, object in ipairs(ordered) do
+            object.Size = UDim2.fromOffset(widths[index] + padding + (index <= spare - padding * #ordered and 1 or 0), 23)
         end
         updateCanvas(nav, navLayout)
         weaponList.CanvasSize = UDim2.fromOffset(0, weaponLayout.AbsoluteContentSize.Y / scale + 4)
