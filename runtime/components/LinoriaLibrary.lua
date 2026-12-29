@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 128
+Library.PhowgRevision = 129
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -1053,7 +1053,8 @@ function Library:LayoutSliderPair(pair)
         return
     end
     local width = pair.AbsoluteSize.X / math.max(self.UIScale or 1, 0.01)
-    local room, fits = (width > 0 and width or 278) / 2 - 2, true
+    local count = #sliders
+    local room, fits = (width > 0 and width or 278) / count - 2, true
     for _, slider in ipairs(sliders) do
         local suffix = tostring(slider.Suffix or '')
         local decimals = slider.Type == 'Slider' and slider.Max - slider.Min < 10 and (slider.Rounding or 0) > 0 and '%.2f' or '%g'
@@ -1066,17 +1067,39 @@ function Library:LayoutSliderPair(pair)
             fits = fits and self:GetTextBounds(text, self.Font, self.UIFontSize) <= room - 4
         end
     end
-    local left, right = sliders[1].WorkspaceRow, sliders[2].WorkspaceRow
-    local first, second = left.Size.Y.Offset, right.Size.Y.Offset
-    if fits then
-        left.Position, left.Size = UDim2.fromOffset(0, 0), UDim2.new(0.5, -1, 0, first)
-        right.Position, right.Size = UDim2.new(0.5, 1, 0, 0), UDim2.new(0.5, -1, 0, second)
-        pair.Size = UDim2.new(1, 0, 0, math.max(first, second))
-    else
-        left.Position, left.Size = UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, first)
-        right.Position, right.Size = UDim2.fromOffset(0, first + self.RowGap), UDim2.new(1, 0, 0, second)
-        pair.Size = UDim2.new(1, 0, 0, first + self.RowGap + second)
+    local tallest, top = 0, 0
+    for index, slider in ipairs(sliders) do
+        local row = slider.WorkspaceRow
+        local height = row.Size.Y.Offset
+        if fits then
+            row.Position = UDim2.new((index - 1) / count, index - 1, 0, 0)
+            row.Size = UDim2.new(1 / count, -math.ceil(2 * (count - 1) / count), 0, height)
+        else
+            row.Position, row.Size = UDim2.fromOffset(0, top), UDim2.new(1, 0, 0, height)
+        end
+        tallest, top = math.max(tallest, height), top + height + self.RowGap
     end
+    pair.Size = UDim2.new(1, 0, 0, fits and tallest or top - self.RowGap)
+end
+-- Puts one more slider on a row that already holds two.
+function Library:JoinSliderRow(member, slider)
+    local pair = member.SliderPair
+    local sliders = pair and self.SliderPairs[pair]
+    local row = slider.WorkspaceRow
+    if not sliders or slider.SliderPair or not row or row.Parent ~= pair.Parent then
+        return slider
+    end
+    local owner = slider.Groupbox
+    if owner and owner.PendingSlider == slider then
+        owner.PendingSlider = nil
+    end
+    slider.SliderPair, row.Parent = pair, pair
+    table.insert(sliders, slider)
+    self:LayoutSliderPair(pair)
+    if owner and owner.Resize then
+        owner:Resize()
+    end
+    return slider
 end
 function Library:PairSliderRows(first, second)
     if first.SliderPair or not first.WorkspaceRow or not second.WorkspaceRow then
