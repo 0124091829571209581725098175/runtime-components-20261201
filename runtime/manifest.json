@@ -751,6 +751,30 @@
       "Path": "assets/models/saved/97658130917593.rbxm",
       "Bytes": 10151,
       "Sha": "ed2e382db01181f5b6643f0cd5e6fd723115c8b2"
+    },
+    {
+      "Target": "assets/sounds/lol-triple-1.ogg",
+      "Path": "assets/sounds/lol-triple-1.ogg",
+      "Bytes": 28709,
+      "Sha": "a86fcbd7148aa2a268f63a9441d599ff6f178f33"
+    },
+    {
+      "Target": "assets/sounds/lol-triple-2.ogg",
+      "Path": "assets/sounds/lol-triple-2.ogg",
+      "Bytes": 31080,
+      "Sha": "b0bfda28f9c94279087f03c22799db48c24faa1e"
+    },
+    {
+      "Target": "assets/sounds/lol-quadra-1.ogg",
+      "Path": "assets/sounds/lol-quadra-1.ogg",
+      "Bytes": 35169,
+      "Sha": "ab51c1274077d3f155769d773a940e13410e5ab6"
+    },
+    {
+      "Target": "assets/sounds/lol-quadra-2.ogg",
+      "Path": "assets/sounds/lol-quadra-2.ogg",
+      "Bytes": 36286,
+      "Sha": "741ce1316ac430041872fec7593569932445f75f"
     }
   ]
 }
