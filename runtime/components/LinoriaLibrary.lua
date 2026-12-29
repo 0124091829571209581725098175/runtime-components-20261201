@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 130
+Library.PhowgRevision = 131
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -1549,9 +1549,9 @@ function Library:Confirm(Info)
     if focused and focused:IsDescendantOf(ScreenGui) then focused:ReleaseFocus() end
     local closed = false
     local blocker = self:Create('TextButton', {
-        Name = 'ConfirmBlocker', Parent = ScreenGui, Text = '', AutoButtonColor = false,
-        BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1,
-        BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), Active = true, Modal = true, ZIndex = 400,
+        Name = 'ConfirmBlocker', Parent = holder, Text = '', AutoButtonColor = false,
+        BackgroundColor3 = self.Black, BackgroundTransparency = 0.45,
+        BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), Active = true, ZIndex = 400,
     })
     self.ConfirmBlocker = blocker
     local dialog = self:Create('Frame', {
@@ -1572,66 +1572,54 @@ function Library:Confirm(Info)
         if self.ConfirmBlocker == blocker then self.ConfirmBlocker = nil end
         if blocker.Parent then blocker:Destroy() end
     end)
-    TweenService:Create(blocker, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.42 }):Play()
 
     local description = tostring(Info.Description or Info.Text or '')
-    local scale = math.max(self.UIScale or 1, 0.01)
-    local panelWidth = math.clamp(holder.AbsoluteSize.X / scale - 16, 200, 360)
-    local _, textHeight = self:GetTextBounds(description, self.Font, 13, Vector2.new(panelWidth - 36, 100000))
-    local maxHeight = math.max(178, holder.AbsoluteSize.Y / scale - 16)
-    local panelHeight = math.clamp(textHeight + 110, 178, maxHeight)
+    local scale, size = math.max(self.UIScale or 1, 0.01), self.UIFontSize
+    local panelWidth = math.clamp(holder.AbsoluteSize.X / scale - 40, 200, 320)
+    local _, textHeight = self:GetTextBounds(description, self.Font, size, Vector2.new(panelWidth - 24, 100000))
+    local room = math.max(60, holder.AbsoluteSize.Y / scale - 110)
+    local bodyHeight = math.min(math.ceil(textHeight) + 2, room)
     local panel = self:Create('Frame', {
         Name = 'Panel',
         Parent = dialog,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(panelWidth, panelHeight),
-        BackgroundColor3 = self.MainColor,
-        BorderSizePixel = 0,
+        Size = UDim2.fromOffset(panelWidth, bodyHeight + 74),
+        BackgroundColor3 = self.BackgroundColor,
+        BorderColor3 = self.OutlineColor,
+        BorderSizePixel = 1,
         ZIndex = 402,
     })
-    local Pop = self:Create('UIScale', { Name = 'ConfirmPop', Parent = panel, Scale = Library.ReducedMotion and 1 or 0.92 })
-    if not Library.ReducedMotion then
-        TweenService:Create(Pop, TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
-    end
-    self:Create('UIStroke', {
-        Parent = panel,
-        Color = self.RiskColor,
-        Transparency = 0.3,
-        Thickness = 1,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-    })
-    self:Create('Frame', {
+    self:AddToRegistry(panel, { BackgroundColor3 = 'BackgroundColor', BorderColor3 = 'OutlineColor' })
+    local bar = self:Create('Frame', {
         Name = 'AccentBar',
         Parent = panel,
         BackgroundColor3 = self.RiskColor,
-        BackgroundTransparency = 0.15,
         BorderSizePixel = 0,
         Size = UDim2.new(1, 0, 0, 2),
         ZIndex = 403,
     })
-    local Head = self:CreateLabel({
+    self:AddToRegistry(bar, { BackgroundColor3 = 'RiskColor' })
+    local head = self:CreateLabel({
         Parent = panel,
-        Position = UDim2.fromOffset(18, 15),
-        Size = UDim2.new(1, -36, 0, 20),
-        Text = utf8.char(9888, 65039) .. '  ' .. tostring(Info.Title or 'confirmation'),
-        TextSize = 14,
-        TextColor3 = self.RiskColor,
-        TextXAlignment = Enum.TextXAlignment.Left,
+        Position = UDim2.fromOffset(12, 7),
+        Size = UDim2.new(1, -24, 0, 20),
+        Text = tostring(Info.Title or 'confirmation'),
+        TextSize = size,
+        TextTruncate = Enum.TextTruncate.AtEnd,
         ZIndex = 403,
     })
-    Library:RemoveFromRegistry(Head)
-    Head.TextColor3 = self.RiskColor
-    Library:AddToRegistry(Head, { TextColor3 = 'RiskColor' })
+    self:RemoveFromRegistry(head)
+    head.TextColor3 = self.RiskColor
+    self:AddToRegistry(head, { TextColor3 = 'RiskColor' })
     self:CreateLabel({
         Name = 'Description', Parent = panel,
-        Position = UDim2.fromOffset(18, 47), Size = UDim2.new(1, -36, 1, -105),
+        Position = UDim2.fromOffset(12, 32), Size = UDim2.new(1, -24, 0, bodyHeight),
         Text = description,
-        TextSize = 13,
-        TextScaled = textHeight > panelHeight - 105,
+        TextSize = size,
+        TextScaled = textHeight > room,
         TextWrapped = true,
         TextYAlignment = Enum.TextYAlignment.Top,
-        TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 404,
     })
 
@@ -1643,48 +1631,37 @@ function Library:Confirm(Info)
         if self.ConfirmDialog == dialog then
             self.ConfirmDialog = nil
         end
-        if not Library.ReducedMotion then
-            TweenService:Create(Pop, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.92 }):Play()
-            TweenService:Create(blocker, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 }):Play()
-        end
-        task.delay(Library.ReducedMotion and 0 or 0.15, function()
-            if dialog.Parent then
-                dialog:Destroy()
-            end
-        end)
+        if self.ConfirmBlocker == blocker then self.ConfirmBlocker = nil end
+        blocker:Destroy()
+        dialog:Destroy()
         if Info.OnClose then
             Info.OnClose(result)
         end
     end
 
-    local function makeButton(text, position, accent)
+    local function makeButton(text, left, color)
         local object = self:Create('TextButton', {
             Parent = panel,
-            Position = position,
-            Size = UDim2.fromOffset(76, 28),
+            Position = UDim2.new(left, left == 0 and 12 or 3, 1, -30),
+            Size = UDim2.new(0.5, -15, 0, 20),
             Text = text,
             Font = self.Font,
-            TextSize = 12,
-            TextColor3 = accent and self.RiskColor or self.FontColor,
-            BackgroundColor3 = accent and self.RiskColor or self.MainColor,
-            BackgroundTransparency = accent and 0.78 or 0.35,
-            BorderSizePixel = 0,
+            TextSize = size,
+            TextColor3 = self[color],
+            BackgroundColor3 = self.MainColor,
+            BorderColor3 = self.OutlineColor,
+            BorderSizePixel = 1,
             AutoButtonColor = false,
             ZIndex = 404,
         })
-        self:Create('UIStroke', {
-            Parent = object,
-            Color = accent and self.RiskColor or self.OutlineColor,
-            Transparency = 0.2,
-            Thickness = 1,
-            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-        })
-        self:OnHighlight(object, object, { BackgroundTransparency = accent and 0.78 or 0.35 }, { BackgroundTransparency = accent and 0.6 or 0.18 })
+        self:AddToRegistry(object, { TextColor3 = color, BackgroundColor3 = 'MainColor', BorderColor3 = 'OutlineColor' })
+        object.MouseEnter:Connect(function() object.BorderColor3 = self.AccentColor end)
+        object.MouseLeave:Connect(function() object.BorderColor3 = self.OutlineColor end)
         return object
     end
 
-    local no = makeButton('cancel', UDim2.new(1, -184, 1, -44), false)
-    local yes = makeButton('enable', UDim2.new(1, -96, 1, -44), true)
+    local yes = makeButton('enable', 0, 'RiskColor')
+    local no = makeButton('cancel', 0.5, 'FontColor')
     yes.Activated:Connect(function()
         if not self.Unloaded then
             close(true)
@@ -4862,6 +4839,7 @@ do
                 and not Restoring
                 and not Library.ConfigLoading
                 and not Library.ConfirmBypass
+                and Library.MainVisible
             then
                 Library:Confirm({
                     Title = 'enable ' .. tostring(Info.Text or Idx) .. '?',
