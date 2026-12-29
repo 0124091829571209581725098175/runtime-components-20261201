@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 127
+Library.PhowgRevision = 128
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -11199,7 +11199,8 @@ function Library:CreateWeaponWorkspace(owner, provider, selected, choose, summar
     return state
 end
 
--- Width of a dropdown box; the rest of the row is its name.
+-- Dropdown names sit inside the box on the right. Two dropdowns share a row only
+-- when each name leaves this much of its half for the value.
 Library.DropdownShare = 0.55
 function Library:FormatClassicControl(control, owner, text, anchor)
     local container = owner.Container
@@ -11379,7 +11380,7 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         local grow = Library.UIFontSize - 14
         local input = control.Type == 'Input'
         local captionHeight = (input and 15 or 10) + grow
-        local beside = control.Type == 'Dropdown' and not searchList and caption ~= nil
+        local beside = control.Type == 'Dropdown' and not searchList and control.ItemList and caption ~= nil
         local top = caption and not beside and captionHeight + (input and 1 or 3) or 0
         local height = searchList and (control.ClassicListHeight or 120) or (slider and 13 or 20) + math.max(0, grow)
         row.Size = UDim2.new(control.SliderPair and row.Size.X.Scale or 1, control.SliderPair and row.Size.X.Offset or 0,
@@ -11391,10 +11392,12 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         end
         field.Position, field.Size = UDim2.fromOffset(0, top), UDim2.new(1, 0, 0, height)
         if beside and caption.Text ~= '' then
-            field.Size = UDim2.new(Library.DropdownShare, 0, 0, height)
-            caption.TextYAlignment = Enum.TextYAlignment.Center
-            caption.Position = UDim2.new(Library.DropdownShare, 6, 0, 0)
-            caption.Size = UDim2.new(1 - Library.DropdownShare, -6, 0, height)
+            local space = math.ceil((Library:GetTextBounds(caption.Text, caption.Font, Library.UIFontSize))) + 2
+            caption.Parent, caption.ZIndex = control.Inner, 7
+            caption.TextXAlignment, caption.TextYAlignment = Enum.TextXAlignment.Right, Enum.TextYAlignment.Center
+            caption.Position, caption.Size = UDim2.new(1, -20 - space, 0, 0), UDim2.new(0, space, 1, 0)
+            control.ItemList.TextXAlignment = Enum.TextXAlignment.Left
+            control.ItemList.Position, control.ItemList.Size = UDim2.fromOffset(5, 0), UDim2.new(1, -33 - space, 1, 0)
         end
         if slider and field:FindFirstChildWhichIsA('Frame') then
             local value = field:FindFirstChildWhichIsA('Frame'):FindFirstChildWhichIsA('TextLabel')
