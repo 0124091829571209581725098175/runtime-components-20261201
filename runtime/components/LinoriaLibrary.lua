@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 126
+Library.PhowgRevision = 127
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -96,9 +96,6 @@ Library.WorkspaceEnabled = true
 Library.ClassicEnabled = true
 Library.ReferenceStyle = true
 Library.KeybindShowInactive = false
-Library.ChromaPickers = {}
-Library.ChromaSet = {}
-Library.ChromaConn = nil
 Library.Groupboxes = {}
 Library.PlayerTabCreated = false
 Library.PlayerRows = {}
@@ -108,106 +105,6 @@ function Library:GetDropdownFallback(Dropdown)
         return nil
     end
     return table.find(Dropdown.Values, Default) and Default or Dropdown.Values[1]
-end
-
-function Library:EnsureChromaConnection()
-    if Library.ChromaConn then
-        return
-    end
-    Library.ChromaConn = RenderStepped:Connect(function()
-        if Library.ReducedMotion then
-            return
-        end
-        local t = tick()
-        for picker, _ in next, Library.ChromaSet do
-            if picker.RgbEnabled then
-                local s = picker.ChromaSpeed or 1
-                picker.Hue = (t * (0.1166667 * s)) % 1
-                picker.Sat = 1
-                picker.Vib = 1
-                picker:Display()
-            end
-        end
-    end)
-    table.insert(Library.Signals, Library.ChromaConn)
-end
-function Library:SetChromaEnabled(picker, enabled)
-    if enabled and not picker.RgbEnabled then
-        picker.OriginalHue = picker.Hue
-        picker.OriginalSat = picker.Sat
-        picker.OriginalVib = picker.Vib
-        picker.OriginalValue = picker.Value
-        picker.OriginalTransparency = picker.Transparency
-    end
-    picker.RgbEnabled = enabled
-    if enabled then
-        Library.ChromaSet[picker] = true
-        Library:EnsureChromaConnection()
-    else
-        Library.ChromaSet[picker] = nil
-        if picker.OriginalHue ~= nil then
-            picker.Hue = picker.OriginalHue
-            picker.Sat = picker.OriginalSat
-            picker.Vib = picker.OriginalVib
-            picker.Transparency = picker.OriginalTransparency or 0
-            picker:Display()
-            picker.OriginalHue = nil
-            picker.OriginalSat = nil
-            picker.OriginalVib = nil
-            picker.OriginalValue = nil
-        end
-    end
-    if picker.UpdateChromaBtn then
-        picker.UpdateChromaBtn()
-    end
-    if picker.Groupbox then
-        Library:RefreshGroupChroma(picker.Groupbox)
-    end
-end
-function Library:SetGroupChroma(groupbox, enabled)
-    if not groupbox or not groupbox.ColorPickers then
-        return
-    end
-    for _, p in ipairs(groupbox.ColorPickers) do
-        Library:SetChromaEnabled(p, enabled)
-    end
-    Library:UpdateGroupChromaDisplay(groupbox, enabled)
-end
-function Library:RefreshGroupChroma(groupbox)
-    local enabled = groupbox.ColorPickers and #groupbox.ColorPickers > 0 or false
-    for _, picker in ipairs(groupbox.ColorPickers or {}) do
-        if not picker.RgbEnabled then
-            enabled = false
-            break
-        end
-    end
-    Library:UpdateGroupChromaDisplay(groupbox, enabled)
-end
-function Library:UpdateGroupChromaDisplay(groupbox, enabled)
-    if groupbox.ChromaBtn then
-        groupbox.ChromaOn = enabled
-        local inner = groupbox.ChromaBtnInner
-        local label = groupbox.ChromaBtnLabel
-        if enabled then
-            inner.BackgroundColor3 = Library.AccentColor
-            inner.BorderColor3 = Library.AccentColorDark
-            Library.RegistryMap[inner].Properties.BackgroundColor3 = 'AccentColor'
-            Library.RegistryMap[inner].Properties.BorderColor3 = 'AccentColorDark'
-            label.TextColor3 = Color3.new(1, 1, 1)
-            if Library.RegistryMap[label] then
-                Library.RegistryMap[label].Properties.TextColor3 = Color3.new(1, 1, 1)
-            end
-        else
-            inner.BackgroundColor3 = Library.MainColor
-            inner.BorderColor3 = Library.OutlineColor
-            Library.RegistryMap[inner].Properties.BackgroundColor3 = 'MainColor'
-            Library.RegistryMap[inner].Properties.BorderColor3 = 'OutlineColor'
-            label.TextColor3 = Library.FontColor
-            if Library.RegistryMap[label] then
-                Library.RegistryMap[label].Properties.TextColor3 = 'FontColor'
-            end
-        end
-    end
 end
 
 do
@@ -1159,13 +1056,13 @@ function Library:LayoutSliderPair(pair)
     local room, fits = (width > 0 and width or 278) / 2 - 2, true
     for _, slider in ipairs(sliders) do
         local suffix = tostring(slider.Suffix or '')
-        local decimals = slider.Type == 'Slider' and slider.Max - slider.Min < 10 and (slider.Rounding or 0) > 0 and '.00' or ''
+        local decimals = slider.Type == 'Slider' and slider.Max - slider.Min < 10 and (slider.Rounding or 0) > 0 and '%.2f' or '%g'
         if slider.Type ~= 'Slider' then
-            fits = fits and self:GetTextBounds(slider.PairText or '', self.Font, self.UIFontSize) <= room - 4
+            fits = fits and self:GetTextBounds(slider.PairText or '', self.Font, self.UIFontSize) <= room * (1 - self.DropdownShare) - 6
             continue
         end
         for _, limit in ipairs({ slider.Min, slider.Max }) do
-            local text = (slider.Text or '') .. ': ' .. limit .. decimals .. suffix
+            local text = (slider.Text or '') .. ': ' .. string.format(decimals, limit) .. suffix
             fits = fits and self:GetTextBounds(text, self.Font, self.UIFontSize) <= room - 4
         end
     end
@@ -2846,9 +2743,6 @@ do
         end
 
         ColorPicker:SetHSVFromRGB(ColorPicker.Value)
-        ColorPicker.RgbEnabled = false
-        ColorPicker.RgbConn = nil
-        ColorPicker.ChromaSpeed = 1
 
         local DisplayFrame = Library:Create('Frame', {
             BackgroundColor3 = ColorPicker.Value,
@@ -2894,7 +2788,7 @@ do
             BackgroundColor3 = Color3.new(1, 1, 1),
             BorderColor3 = Color3.new(0, 0, 0),
             Position = UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18),
-            Size = UDim2.fromOffset(230, 295),
+            Size = UDim2.fromOffset(230, 273),
             Visible = false,
             ZIndex = 15,
             PopupAnchor = DisplayFrame,
@@ -2904,11 +2798,11 @@ do
         local PickerFitScale = Library:Create('UIScale', { Scale = 1, Parent = PickerFrameOuter })
         local function UpdatePickerPosition()
             local viewport = ScreenGui.AbsoluteSize
-            local fit = math.max(0.05, math.min(1, (viewport.X - 16) / 230, (viewport.Y - 16) / 295))
+            local fit = math.max(0.05, math.min(1, (viewport.X - 16) / 230, (viewport.Y - 16) / 273))
             if PickerFitScale.Scale ~= fit then PickerFitScale.Scale = fit end
             PickerFrameOuter.Position = Library:GetPopupPosition(
                 DisplayFrame.AbsolutePosition - ScreenGui.AbsolutePosition, DisplayFrame.AbsoluteSize,
-                Vector2.new(230, 295) * fit, viewport)
+                Vector2.new(230, 273) * fit, viewport)
         end
         Library:BindPopupPosition(DisplayFrame, PickerFrameOuter, UpdatePickerPosition)
 
@@ -3056,40 +2950,6 @@ do
             TextColor3 = Library.FontColor,
         })
 
-        local ChromaOuter = Library:Create('Frame', {
-            BackgroundColor3 = Color3.new(0, 0, 0),
-            BorderColor3 = Color3.new(0, 0, 0),
-            Position = UDim2.new(1, -60, 0, 5),
-            Size = UDim2.new(0, 54, 0, 14),
-            ZIndex = 19,
-            Parent = PickerFrameInner,
-        })
-
-        local ChromaInner = Library:Create('Frame', {
-            BackgroundColor3 = Library.MainColor,
-            BorderColor3 = Library.OutlineColor,
-            BorderMode = Enum.BorderMode.Inset,
-            Size = UDim2.new(1, 0, 1, 0),
-            ZIndex = 20,
-            Parent = ChromaOuter,
-        })
-        Library:StyleControl(ChromaOuter, ChromaInner, 0)
-
-        Library:AddToRegistry(ChromaInner, {
-            BackgroundColor3 = 'MainColor',
-            BorderColor3 = 'OutlineColor',
-        })
-
-        local ChromaLabel = Library:CreateLabel({
-            Size = UDim2.new(1, 0, 1, 0),
-            TextSize = 12,
-            Text = 'chroma',
-            ZIndex = 21,
-            Parent = ChromaInner,
-        })
-
-        Library:OnHighlight(ChromaOuter, ChromaOuter, { BorderColor3 = 'AccentColor' }, { BorderColor3 = 'Black' })
-
         local TransRow = Library:Create('Frame', {
             BackgroundTransparency = 1,
             Position = UDim2.fromOffset(4, 251),
@@ -3134,170 +2994,8 @@ do
             Parent = TransInner,
         })
 
-        local SpeedRow = Library:Create('Frame', {
-            BackgroundTransparency = 1,
-            Position = UDim2.fromOffset(4, 270),
-            Size = UDim2.new(1, -8, 0, 13),
-            ZIndex = 18,
-            Parent = PickerFrameInner,
-        })
-
-        local SpeedOuter = Library:Create('Frame', {
-            BackgroundColor3 = Color3.new(0, 0, 0),
-            BorderColor3 = Color3.new(0, 0, 0),
-            Size = UDim2.new(1, 0, 1, 0),
-            ZIndex = 18,
-            Parent = SpeedRow,
-        })
-
-        local SpeedInner = Library:Create('Frame', {
-            BackgroundColor3 = Library.MainColor,
-            BorderColor3 = Library.OutlineColor,
-            BorderMode = Enum.BorderMode.Inset,
-            Size = UDim2.new(1, 0, 1, 0),
-            ZIndex = 19,
-            Parent = SpeedOuter,
-        })
-        Library:StyleControl(SpeedOuter, SpeedInner, 0)
-
-        Library:AddToRegistry(SpeedInner, {
-            BackgroundColor3 = 'MainColor',
-            BorderColor3 = 'OutlineColor',
-        })
-
-        local SpeedFill = Library:Create('Frame', {
-            BackgroundColor3 = Library.AccentColor,
-            BorderColor3 = Library.AccentColorDark,
-            Size = UDim2.new(0, 0, 1, 0),
-            ZIndex = 20,
-            Parent = SpeedInner,
-        })
-
-        Library:AddToRegistry(SpeedFill, {
-            BackgroundColor3 = 'AccentColor',
-            BorderColor3 = 'AccentColorDark',
-        })
-
-        local SpeedHide = Library:Create('Frame', {
-            BackgroundColor3 = Library.AccentColor,
-            BorderSizePixel = 0,
-            Position = UDim2.new(1, 0, 0, 0),
-            Size = UDim2.new(0, 1, 1, 0),
-            ZIndex = 21,
-            Parent = SpeedFill,
-        })
-
-        Library:AddToRegistry(SpeedHide, {
-            BackgroundColor3 = 'AccentColor',
-        })
-
-        local SpeedLabel = Library:CreateLabel({
-            Size = UDim2.new(1, 0, 1, 0),
-            TextSize = 12,
-            ZIndex = 22,
-            Parent = SpeedInner,
-        })
-
-        Library:OnHighlight(SpeedOuter, SpeedOuter, { BorderColor3 = 'AccentColor' }, { BorderColor3 = 'Black' })
-
-        local function UpdateSpeed()
-            SpeedLabel.Text = 'speed: ' .. tostring(ColorPicker.ChromaSpeed)
-            local X = math.ceil(Library:MapValue(ColorPicker.ChromaSpeed, 1, 5, 0, 222))
-            SpeedFill.Size = UDim2.new(0, X, 1, 0)
-            SpeedHide.Visible = not (X == 222 or X == 0)
-        end
-        ColorPicker.UpdateChromaSpeed = UpdateSpeed
-
-        SpeedInner.InputBegan:Connect(function(Input)
-            if not Library:IsClickInput(Input) then
-                return
-            end
-
-            local mPos = Input.Position.X
-            local gPos = SpeedFill.Size.X.Offset
-            local Diff = mPos - (SpeedFill.AbsolutePosition.X + gPos)
-            local GetTouch, StopTouch = Library:TrackTouch(Input)
-
-            while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) or GetTouch() ~= nil do
-                local Active = GetTouch()
-                local nMPos = Active and Active.Position.X or Mouse.X
-                local nX = math.clamp(gPos + (nMPos - mPos) + Diff, 0, 222)
-                local nValue = math.clamp(math.floor(Library:MapValue(nX, 0, 222, 1, 5) + 0.5), 1, 5)
-                if nValue ~= ColorPicker.ChromaSpeed then
-                    ColorPicker.ChromaSpeed = nValue
-                    UpdateSpeed()
-                end
-                RenderStepped:Wait()
-            end
-
-            StopTouch()
-            Library:AttemptSave(Idx, ColorPicker)
-        end)
-
-        UpdateSpeed()
-
-        local function UpdateChromaBtn()
-            local Map = Library.RegistryMap[ChromaLabel]
-            if ColorPicker.RgbEnabled then
-                ChromaInner.BackgroundColor3 = Library.AccentColor
-                ChromaInner.BorderColor3 = Library.AccentColorDark
-                Library.RegistryMap[ChromaInner].Properties.BackgroundColor3 = 'AccentColor'
-                Library.RegistryMap[ChromaInner].Properties.BorderColor3 = 'AccentColorDark'
-                ChromaLabel.TextColor3 = Color3.new(1, 1, 1)
-                if Map then
-                    Map.Properties.TextColor3 = Color3.new(1, 1, 1)
-                end
-            else
-                ChromaInner.BackgroundColor3 = Library.MainColor
-                ChromaInner.BorderColor3 = Library.OutlineColor
-                Library.RegistryMap[ChromaInner].Properties.BackgroundColor3 = 'MainColor'
-                Library.RegistryMap[ChromaInner].Properties.BorderColor3 = 'OutlineColor'
-                ChromaLabel.TextColor3 = Library.FontColor
-                if Map then
-                    Map.Properties.TextColor3 = 'FontColor'
-                end
-            end
-        end
-
-        local UpdateRgbBtn = UpdateChromaBtn
-        local function UpdateGradBtn() end
-        local function StopGrad() end
-        local function StopRgb()
-            Library:SetChromaEnabled(ColorPicker, false)
-        end
-        local function StartRgb()
-            if Library.ReducedMotion then
-                return
-            end
-            Library:SetChromaEnabled(ColorPicker, true)
-        end
-        ColorPicker.UpdateChromaBtn = UpdateChromaBtn
-        ColorPicker.StopRgb = StopRgb
-        ColorPicker.StartRgb = StartRgb
-        table.insert(Library.ChromaPickers, ColorPicker)
-        local colorGroup = self.ControlGroup
-            or self.Owner and (self.Owner.ControlGroup or self.Owner)
-            or Library.CurrentGroupbox
-        if colorGroup and colorGroup.ColorPickers then
-            table.insert(colorGroup.ColorPickers, ColorPicker)
-            ColorPicker.Groupbox = colorGroup
-        end
-        ChromaOuter.InputBegan:Connect(function(Input)
-            if not Library:IsClickInput(Input) then
-                return
-            end
-            Library:SetChromaEnabled(ColorPicker, not ColorPicker.RgbEnabled)
-            Library:AttemptSave(Idx, ColorPicker)
-        end)
-
         TransInner.InputBegan:Connect(function(Input)
             if Library:IsClickInput(Input) then
-                if ColorPicker.RgbEnabled then
-                    ColorPicker.RgbEnabled = false
-                    StopRgb()
-                    UpdateChromaBtn()
-                end
-
                 local GetTouch, StopTouch = Library:TrackTouch(Input)
 
                 while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) or GetTouch() ~= nil do
@@ -3318,8 +3016,6 @@ do
                 Library:AttemptSave(Idx, ColorPicker)
             end
         end)
-
-        UpdateChromaBtn()
 
         local TransparencyBoxOuter, TransparencyBoxInner, TransparencyCursor
 
@@ -3523,18 +3219,6 @@ do
         })
 
         HueBox.FocusLost:Connect(function(enter)
-            if ColorPicker.RgbEnabled then
-                ColorPicker.RgbEnabled = false
-                StopRgb()
-                UpdateRgbBtn()
-            end
-
-            if ColorPicker.GradientEnabled then
-                ColorPicker.GradientEnabled = false
-                StopGrad()
-                UpdateGradBtn()
-            end
-
             if enter then
                 local success, result = pcall(Color3.fromHex, HueBox.Text)
                 if success and typeof(result) == 'Color3' then
@@ -3546,18 +3230,6 @@ do
         end)
 
         RgbBox.FocusLost:Connect(function(enter)
-            if ColorPicker.RgbEnabled then
-                ColorPicker.RgbEnabled = false
-                StopRgb()
-                UpdateRgbBtn()
-            end
-
-            if ColorPicker.GradientEnabled then
-                ColorPicker.GradientEnabled = false
-                StopGrad()
-                UpdateGradBtn()
-            end
-
             if enter then
                 local r, g, b = RgbBox.Text:match('(%d+),%s*(%d+),%s*(%d+)')
                 if r and g and b then
@@ -3642,18 +3314,6 @@ do
 
         SatVibMap.InputBegan:Connect(function(Input)
             if Library:IsClickInput(Input) then
-                if ColorPicker.RgbEnabled then
-                    ColorPicker.RgbEnabled = false
-                    StopRgb()
-                    UpdateRgbBtn()
-                end
-
-                if ColorPicker.GradientEnabled then
-                    ColorPicker.GradientEnabled = false
-                    StopGrad()
-                    UpdateGradBtn()
-                end
-
                 local GetTouch, StopTouch = Library:TrackTouch(Input)
 
                 while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) or GetTouch() ~= nil do
@@ -3682,18 +3342,6 @@ do
 
         HueSelectorInner.InputBegan:Connect(function(Input)
             if Library:IsClickInput(Input) then
-                if ColorPicker.RgbEnabled then
-                    ColorPicker.RgbEnabled = false
-                    StopRgb()
-                    UpdateRgbBtn()
-                end
-
-                if ColorPicker.GradientEnabled then
-                    ColorPicker.GradientEnabled = false
-                    StopGrad()
-                    UpdateGradBtn()
-                end
-
                 local GetTouch, StopTouch = Library:TrackTouch(Input)
 
                 while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) or GetTouch() ~= nil do
@@ -3734,18 +3382,6 @@ do
         if TransparencyBoxInner then
             TransparencyBoxInner.InputBegan:Connect(function(Input)
                 if Library:IsClickInput(Input) then
-                    if ColorPicker.RgbEnabled then
-                        ColorPicker.RgbEnabled = false
-                        StopRgb()
-                        UpdateRgbBtn()
-                    end
-
-                    if ColorPicker.GradientEnabled then
-                        ColorPicker.GradientEnabled = false
-                        StopGrad()
-                        UpdateGradBtn()
-                    end
-
                     local GetTouch, StopTouch = Library:TrackTouch(Input)
 
                     while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) or GetTouch() ~= nil do
@@ -11563,6 +11199,8 @@ function Library:CreateWeaponWorkspace(owner, provider, selected, choose, summar
     return state
 end
 
+-- Width of a dropdown box; the rest of the row is its name.
+Library.DropdownShare = 0.55
 function Library:FormatClassicControl(control, owner, text, anchor)
     local container = owner.Container
     local field = control.Type == 'Slider' and control.Outer or anchor
@@ -11741,7 +11379,8 @@ function Library:FormatClassicControl(control, owner, text, anchor)
         local grow = Library.UIFontSize - 14
         local input = control.Type == 'Input'
         local captionHeight = (input and 15 or 10) + grow
-        local top = caption and captionHeight + (input and 1 or 3) or 0
+        local beside = control.Type == 'Dropdown' and not searchList and caption ~= nil
+        local top = caption and not beside and captionHeight + (input and 1 or 3) or 0
         local height = searchList and (control.ClassicListHeight or 120) or (slider and 13 or 20) + math.max(0, grow)
         row.Size = UDim2.new(control.SliderPair and row.Size.X.Scale or 1, control.SliderPair and row.Size.X.Offset or 0,
             0, top + height + (slider and 1 or 0))
@@ -11751,6 +11390,12 @@ function Library:FormatClassicControl(control, owner, text, anchor)
                 UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, captionHeight), Library.UIFontSize
         end
         field.Position, field.Size = UDim2.fromOffset(0, top), UDim2.new(1, 0, 0, height)
+        if beside and caption.Text ~= '' then
+            field.Size = UDim2.new(Library.DropdownShare, 0, 0, height)
+            caption.TextYAlignment = Enum.TextYAlignment.Center
+            caption.Position = UDim2.new(Library.DropdownShare, 6, 0, 0)
+            caption.Size = UDim2.new(1 - Library.DropdownShare, -6, 0, height)
+        end
         if slider and field:FindFirstChildWhichIsA('Frame') then
             local value = field:FindFirstChildWhichIsA('Frame'):FindFirstChildWhichIsA('TextLabel')
             if value then value.TextSize = Library.UIFontSize end
@@ -13634,8 +13279,6 @@ function Library:CreateWindow(...)
                 Name = name,
                 SourceTab = source,
                 RootTab = tab,
-                ColorPickers = {},
-                ChromaOn = false,
                 ParentTabbox = box,
                 Scroll = box and box.Scroll or (parent == left and leftScroll or rightScroll),
             }
@@ -13679,11 +13322,6 @@ function Library:CreateWindow(...)
             if plain then
                 holder.BorderSizePixel, holder.BackgroundTransparency, holder.BoxInner.Visible = 0, 1, false
             end
-            local chroma = button(holder, 'RGB', UDim2.fromOffset(28, 14), function()
-                Library:SetGroupChroma(section, not section.ChromaOn)
-                Library:AttemptSave()
-            end)
-            chroma.Position, chroma.Visible = UDim2.new(1, -34, 0, 5), false
             local container = frame('Frame', {
                 Parent = holder,
                 Position = UDim2.fromOffset(5, 21),
@@ -13694,7 +13332,6 @@ function Library:CreateWindow(...)
             local layout = frame('UIListLayout', { Parent = container, SortOrder = Enum.SortOrder.LayoutOrder,
                 Padding = UDim.new(0, Library.RowGap) })
             section.Container, section.Holder, section.TextLabel = container, holder, sectionLabel
-            section.ChromaBtn, section.ChromaBtnInner, section.ChromaBtnLabel = chroma, chroma, chroma
             setmetatable(section, BaseGroupbox)
             function section:Resize()
                 if Library:DeferStartupLayout(self) then
@@ -13728,9 +13365,6 @@ function Library:CreateWindow(...)
                 else
                     tab:Resize()
                 end
-            end
-            function section:SetChroma(value)
-                Library:SetGroupChroma(self, value)
             end
             layout:GetPropertyChangedSignal('AbsoluteContentSize'):Connect(function()
                 section:Resize()
