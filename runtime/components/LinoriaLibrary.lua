@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 133
+Library.PhowgRevision = 134
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -245,6 +245,13 @@ function Library:SortGroupboxControls()
         addGroup(group.ParentGroupbox)
         addGroup(group)
     end
+    local controls = {}
+    for _, entry in pairs(self.ControlRegistry or {}) do
+        local control = entry.Control
+        if control and control.WorkspaceRow and (control.Type == 'Slider' or control.Type == 'Dropdown') then
+            controls[control.WorkspaceRow] = control
+        end
+    end
     for _, groupbox in ipairs(groups) do
         local container = groupbox.Container
         if container and container.Parent then
@@ -293,6 +300,7 @@ function Library:SortGroupboxControls()
                 if not dependent[item.Object] then place(item) end
             end
             for _, item in ipairs(items) do place(item) end
+            self:PairLooseRows(container, controls)
             groupbox:Resize()
         end
     end
@@ -1047,6 +1055,59 @@ function Library:MeasureRows(container)
     return height + math.max(0, count - 1) * self.RowGap
 end
 function Library:InsetRow() end
+function Library:HalfRowFits(control, room)
+    if control.Type == 'Slider' then
+        local decimals = control.Max - control.Min < 10 and (control.Rounding or 0) > 0 and '%.2f' or '%g'
+        for _, limit in ipairs({ control.Min, control.Max }) do
+            local text = (control.Text or '') .. ': ' .. string.format(decimals, limit) .. tostring(control.Suffix or '')
+            if self:GetTextBounds(text, self.Font, self.UIFontSize) > room - 4 then
+                return false
+            end
+        end
+        return true
+    end
+    if control.Multi or not control.PairText or #control.Values == 0 or #control.Values > 20 then
+        return false
+    end
+    local space = room - 37 - self:GetTextBounds(control.PairText, self.Font, self.UIFontSize)
+    for _, value in ipairs(control.Values) do
+        if self:GetTextBounds(tostring(value), self.Font, self.UIFontSize) > space then
+            return false
+        end
+    end
+    return true
+end
+function Library:PairLooseRows(container, controls)
+    local rows, previous = {}, nil
+    for _, child in ipairs(container:GetChildren()) do
+        if child:IsA('GuiObject') then
+            rows[#rows + 1] = child
+        end
+    end
+    table.sort(rows, function(a, b)
+        return a.LayoutOrder < b.LayoutOrder
+    end)
+    local width = container.AbsoluteSize.X / math.max(self.UIScale or 1, 0.01)
+    local room = (width > 0 and width or 278) / 2 - 2
+    for _, row in ipairs(rows) do
+        local control = controls[row]
+        if self.DependencyHolders and self.DependencyHolders[row] then
+            if previous and previous.Type == 'Slider' then
+                previous = nil
+            end
+        elseif row.Name ~= 'ControlSpacer' then
+            if not control or control.SliderPair or control.Filtered or not row.Visible or not self:HalfRowFits(control, room) then
+                previous = nil
+            elseif previous and previous.Type == control.Type then
+                previous.LoosePair, control.LoosePair = true, true
+                self:PairSliderRows(previous, control)
+                previous = nil
+            else
+                previous = control
+            end
+        end
+    end
+end
 function Library:LayoutSliderPair(pair)
     local sliders = self.SliderPairs and self.SliderPairs[pair]
     if not sliders then
@@ -1058,6 +1119,10 @@ function Library:LayoutSliderPair(pair)
     for _, slider in ipairs(sliders) do
         local suffix = tostring(slider.Suffix or '')
         local decimals = slider.Type == 'Slider' and slider.Max - slider.Min < 10 and (slider.Rounding or 0) > 0 and '%.2f' or '%g'
+        if slider.LoosePair then
+            fits = fits and self:HalfRowFits(slider, room)
+            continue
+        end
         if slider.Type ~= 'Slider' then
             fits = fits and self:GetTextBounds(slider.PairText or '', self.Font, self.UIFontSize) <= room * (1 - self.DropdownShare) - 6
             continue
@@ -6132,6 +6197,7 @@ do
             Library.PlayerDropdowns[Dropdown] = ListOuter
         end
         Options[Idx] = Dropdown
+        Dropdown.PairText = Info.Text and tostring(Info.Text):lower()
         Library:RegisterControl(Idx, Dropdown, Groupbox, Info.Text, DropdownOuter)
 
         -- Pair a second dropdown beside this one (two half-width dropdowns on one row).
