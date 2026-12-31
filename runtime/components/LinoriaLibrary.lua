@@ -86,7 +86,7 @@ local Library: { [string]: any } = {
     Toggles = Toggles,
     Options = Options,
 }
-Library.PhowgRevision = 132
+Library.PhowgRevision = 133
 Library.RuntimeRevision = 1
 Library.TooltipsEnabled = false
 Library.RiskDescriptions = {}
@@ -3483,11 +3483,6 @@ do
             AllowWhileTyping = Info.AllowWhileTyping or false,
         }
 
-        if KeyPicker.SyncToggleState then
-            Info.Modes = { 'Toggle' }
-            Info.Mode = 'Toggle'
-        end
-
         local PickOuter = Library:Create('Frame', {
             BackgroundColor3 = Color3.new(0, 0, 0),
             BorderColor3 = Color3.new(0, 0, 0),
@@ -3541,7 +3536,7 @@ do
                 ToggleLabel.AbsolutePosition.X + ToggleLabel.AbsoluteSize.X + 4,
                 ToggleLabel.AbsolutePosition.Y + 1
             ),
-            Size = UDim2.new(0, 60, 0, 45 + 2),
+            Size = UDim2.new(0, 64, 0, (#(Info.Modes or { 'Always', 'Toggle', 'Hold' }) + 1) * 15 + 2),
             Visible = false,
             ZIndex = 14,
             PopupAnchor = PickOuter,
@@ -3695,7 +3690,51 @@ Library:AddToRegistry(KeyState, { BackgroundColor3 = 'AccentColor' })
             ModeButtons[Mode] = ModeButton
         end
 
+        local RemoveLabel = Library:CreateLabel({
+            Active = false,
+            Size = UDim2.new(1, 0, 0, 15),
+            TextSize = 13,
+            Text = 'Remove',
+            ZIndex = 16,
+            LayoutOrder = 100,
+            Parent = ModeSelectInner,
+        })
+        Library.BaseTextSizes[RemoveLabel] = 11
+        RemoveLabel.TextSize = Library.UIFontSize - 1
+        RemoveLabel.InputBegan:Connect(function(Input)
+            if Library:IsClickInput(Input) then
+                Library:ConsumeInput(Input)
+                ModeSelectOuter.Visible = false
+                KeyPicker:Remove()
+            end
+        end)
+
+function KeyPicker:SyncMode()
+    if KeyPicker.Mode == nil or KeyPicker.Mode == 'Toggle' then
+        KeyPicker.ModeState = nil
+        return
+    end
+    if Library.ConfigLoading or Library.ControlsReady == false or Library.Unloaded or Library.Unloading
+        or not KeyPicker.AllowWhileTyping and InputService:GetFocusedTextBox() then
+        return
+    end
+    local Linked = ParentObj.Type == 'Toggle' and KeyPicker.SyncToggleState
+    local Active = KeyPicker:GetState() == true
+    if KeyPicker.ModeState == nil then
+        KeyPicker.ModeState = KeyPicker.Toggled == true
+        if Linked then KeyPicker.ModeState = ParentObj.Value == true end
+    end
+    if KeyPicker.ModeState == Active then return end
+    KeyPicker.ModeState, KeyPicker.Toggled = Active, Active
+    if Linked then
+        if ParentObj.Value ~= Active then ParentObj:SetValue(Active) end
+        return
+    end
+    Library:SafeCallback(KeyPicker.Callback, Active)
+    Library:SafeCallback(KeyPicker.Clicked, Active)
+end
 function KeyPicker:Update()
+    if KeyPicker.SetValue then KeyPicker:SyncMode() end
     if Info.NoUI then
         return
     end
@@ -3726,7 +3765,8 @@ function KeyPicker:Update()
     Library:QueueKeybindLayout()
 end
         function KeyPicker:GetState()
-            if ParentObj and ParentObj.Type == 'Toggle' and not ParentObj.Value then
+            if ParentObj and ParentObj.Type == 'Toggle' and not ParentObj.Value
+                and (not KeyPicker.SyncToggleState or KeyPicker.Mode == 'Toggle') then
                 return false
             end
 
@@ -3770,6 +3810,15 @@ end
                 ModeButtons[Mode]:Select()
             end
             KeyPicker:Update()
+        end
+
+        function KeyPicker:Remove()
+            KeyPicker.Value = 'None'
+            DisplayLabel.Text = 'None'
+            Library:SafeCallback(KeyPicker.ChangedCallback, Enum.KeyCode.Unknown)
+            Library:SafeCallback(KeyPicker.Changed, Enum.KeyCode.Unknown)
+            KeyPicker:Update()
+            Library:AttemptSave(Idx, KeyPicker)
         end
 
         function KeyPicker:OnClick(Callback)
@@ -6825,7 +6874,7 @@ do
             local expanded = true
             for _, dependency in ipairs(self.Dependencies) do
                 local element, value = dependency[1], dependency[2]
-                if element.Value ~= value then
+                if (element.Value == value) == (dependency[3] == true) then
                     expanded = false
                     break
                 end
